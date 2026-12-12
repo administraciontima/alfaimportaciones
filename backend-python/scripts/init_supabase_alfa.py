@@ -25,7 +25,7 @@ def main() -> None:
     from app.base_datos import Base, SesionLocal, motor
     from app.main import asegurar_columnas_compatibles
     from app.modelos import EquipoVenta, RolUsuario, Sucursal, Usuario
-    from app.modelos_contabilidad import CuentaContable
+    from app.modelos_contabilidad import PlanCuenta
     from app.modelos_finanzas import InstrumentoFinanciero
     from app.rutas.contabilidad import _calcular_balance_general
     from app.seguridad import generar_hash_clave
@@ -122,7 +122,7 @@ def main() -> None:
 
         # Verificación final
         sedes = bd.query(Sucursal).all()
-        cuentas = bd.query(CuentaContable).count()
+        cuentas = bd.query(PlanCuenta).count()
         equipos_v = bd.query(EquipoVenta).count()
         insts = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
         liquidos = [i for i in insts if es_instrumento_liquido(i)]
