@@ -27,7 +27,7 @@ def main() -> None:
     from app.modelos import EquipoVenta, RolUsuario, Sucursal, Usuario
     from app.modelos_contabilidad import PlanCuenta
     from app.modelos_finanzas import InstrumentoFinanciero
-    from app.rutas.contabilidad import _calcular_balance_general
+    from app.rutas.contabilidad import obtener_balance_general
     from app.seguridad import generar_hash_clave
     from app.semilla import ejecutar_semilla
     from app.semilla_contabilidad import ejecutar_semilla_contabilidad
@@ -126,8 +126,11 @@ def main() -> None:
         equipos_v = bd.query(EquipoVenta).count()
         insts = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.activo.is_(True)).all()
         liquidos = [i for i in insts if es_instrumento_liquido(i)]
-        bal = _calcular_balance_general(bd, None)
-        varianza = abs(float(bal.get("diferencia_usd", bal.get("varianza_usd", 0)) or 0))
+        bal = obtener_balance_general(_usuario=None, bd=bd)
+        act_t = float((bal.get("activos") or {}).get("total_usd", 0) or 0)
+        pas_t = float((bal.get("pasivos") or {}).get("total_usd", 0) or 0)
+        pat_t = float((bal.get("patrimonio") or {}).get("total_usd", 0) or 0)
+        varianza = abs(act_t - (pas_t + pat_t))
 
         print("=== INICIALIZACIÓN SUPABASE ALFA COMPLETADA ===")
         print(f"  Sedes creadas: {len(sedes)} ({', '.join(s.nombre for s in sedes)})")
