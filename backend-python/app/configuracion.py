@@ -10,12 +10,18 @@ RUTA_SQLITE_LOCAL = DIRECTORIO_BASE / "datos" / "alfa_importaciones_desarrollo.d
 
 
 def normalizar_url_base_datos(url: str) -> str:
-    """Convierte URLs de Vercel Postgres / Neon al formato SQLAlchemy + psycopg."""
+    """Convierte URLs de Supabase / Vercel Postgres / Neon al formato SQLAlchemy + psycopg con sslmode=require."""
     url_limpia = url.strip()
     if url_limpia.startswith("postgres://"):
-        return url_limpia.replace("postgres://", "postgresql+psycopg://", 1)
-    if url_limpia.startswith("postgresql://") and "+psycopg" not in url_limpia:
-        return url_limpia.replace("postgresql://", "postgresql+psycopg://", 1)
+        url_limpia = url_limpia.replace("postgres://", "postgresql+psycopg://", 1)
+    elif url_limpia.startswith("postgresql://") and "+psycopg" not in url_limpia:
+        url_limpia = url_limpia.replace("postgresql://", "postgresql+psycopg://", 1)
+
+    if url_limpia.startswith("postgresql+psycopg://"):
+        es_local = "localhost" in url_limpia or "127.0.0.1" in url_limpia
+        if not es_local and "sslmode=" not in url_limpia.lower():
+            sep = "&" if "?" in url_limpia else "?"
+            url_limpia = f"{url_limpia}{sep}sslmode=require"
     return url_limpia
 
 
@@ -31,7 +37,8 @@ class Configuracion(BaseSettings):
     NOMBRE_APP: str = "Sistema Administrativo Alfa Importaciones - API"
     ENTORNO: str = "desarrollo"
 
-    # Base de datos (soporta Vercel Postgres / Neon / VPS)
+    # Base de datos (soporta Supabase / Vercel Postgres / Neon / VPS)
+    DATABASE_URL: str = ""
     URL_BASE_DATOS: str = ""
     POSTGRES_URL: str = ""
 
@@ -94,7 +101,12 @@ class Configuracion(BaseSettings):
 
     @property
     def url_sqlalchemy(self) -> str:
-        url_remota = self.POSTGRES_URL or self.URL_BASE_DATOS or os.getenv("DATABASE_URL", "")
+        url_remota = (
+            os.getenv("DATABASE_URL", "").strip()
+            or self.DATABASE_URL.strip()
+            or self.POSTGRES_URL.strip()
+            or self.URL_BASE_DATOS.strip()
+        )
         if url_remota:
             return normalizar_url_base_datos(url_remota)
         RUTA_SQLITE_LOCAL.parent.mkdir(parents=True, exist_ok=True)
@@ -106,8 +118,22 @@ class Configuracion(BaseSettings):
 
     @property
     def lista_origenes_cors(self) -> list[str]:
-        crudo = self.CORS_ORIGINS.strip() or self.ORIGENES_CORS.strip()
-        return [origen.strip().rstrip("/") for origen in crudo.split(",") if origen.strip()]
+        origenes: list[str] = []
+        fuentes = [
+            os.getenv("CORS_ORIGINS", ""),
+            self.CORS_ORIGINS,
+            self.ORIGENES_CORS,
+            os.getenv("FRONTEND_URL", ""),
+            self.FRONTEND_URL,
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
+        for bloque in fuentes:
+            for origen in (bloque or "").split(","):
+                limpio = origen.strip().rstrip("/")
+                if limpio and limpio not in origenes:
+                    origenes.append(limpio)
+        return origenes
 
 
 configuracion = Configuracion()

@@ -9,6 +9,10 @@ from app.configuracion import configuracion
 
 
 es_sqlite = configuracion.url_sqlalchemy.startswith("sqlite")
+usa_pooler_supabase = (
+    ":6543" in configuracion.url_sqlalchemy
+    or "pooler.supabase.com" in configuracion.url_sqlalchemy
+)
 
 if es_sqlite:
     motor = create_engine(
@@ -22,11 +26,14 @@ if es_sqlite:
         cursor = conexion_dbapi.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
-elif configuracion.es_vercel_serverless:
-    # En Vercel Serverless usar NullPool evita agotar conexiones en PostgreSQL/Neon
+elif configuracion.es_vercel_serverless or usa_pooler_supabase:
+    # En Vercel Serverless o Supabase Transaction Pooler (6543) usar NullPool
+    # y desactivar prepared statements en psycopg v3 (prepare_threshold=None).
+    connect_args_pg = {"prepare_threshold": None} if usa_pooler_supabase else {}
     motor = create_engine(
         configuracion.url_sqlalchemy,
         poolclass=NullPool,
+        connect_args=connect_args_pg,
     )
 else:
     motor = create_engine(
