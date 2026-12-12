@@ -308,6 +308,22 @@ class OrdenRecepcionTecnica(Base):
     pago_ingreso_id: Mapped[int | None] = mapped_column(ForeignKey("pagos.id"), nullable=True)
     repuestos_usados_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
 
+    # Garantías Históricas (Equipos y Componentes Vendidos Antes del Sistema)
+    es_venta_historica: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    tipo_item: Mapped[str] = mapped_column(String(20), default="EQUIPO", nullable=False)
+    fecha_compra_original: Mapped[date | None] = mapped_column(Date, nullable=True)
+    nro_nota_historica: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    serial_historico: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    marca_modelo_historico: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    descripcion_componente_historico: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sucursal_venta_original: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    trae_cargador: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    excepcion_fuera_plazo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tipo_resolucion: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    equipo_sustituto_id: Mapped[int | None] = mapped_column(ForeignKey("equipos.id"), nullable=True)
+    articulo_sustituto_id: Mapped[int | None] = mapped_column(ForeignKey("catalogo_articulos.id"), nullable=True)
+    costo_garantia_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+
     # Flujo de Estados y Trazabilidad
     estado: Mapped[str] = mapped_column(
         String(30), default=EstadoOrdenRecepcion.RECIBIDO_EN_TIENDA.value, nullable=False, index=True
@@ -322,4 +338,6 @@ class OrdenRecepcionTecnica(Base):
     recibido_por = relationship("Usuario", foreign_keys=[recibido_por_id])
     tecnico_asignado = relationship("Usuario", foreign_keys=[tecnico_asignado_id])
     cliente = relationship("Tercero")
-    equipo = relationship("Equipo")
+    equipo = relationship("Equipo", foreign_keys=[equipo_id])
+    equipo_sustituto = relationship("Equipo", foreign_keys=[equipo_sustituto_id])
+    articulo_sustituto = relationship("CatalogoArticulo", foreign_keys=[articulo_sustituto_id])

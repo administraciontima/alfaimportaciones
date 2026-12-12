@@ -308,6 +308,24 @@ def _serializar_orden(orden: OrdenRecepcionTecnica, es_tecnico: bool = False) ->
         "fecha_resolucion": orden.fecha_resolucion.isoformat() if orden.fecha_resolucion else None,
         "diagnostico_tecnico": orden.diagnostico_tecnico,
         "solucion_aplicada": orden.solucion_aplicada,
+        "es_venta_historica": bool(getattr(orden, "es_venta_historica", False)),
+        "tipo_item": getattr(orden, "tipo_item", "EQUIPO") or "EQUIPO",
+        "fecha_compra_original": (
+            orden.fecha_compra_original.isoformat()
+            if getattr(orden, "fecha_compra_original", None)
+            else None
+        ),
+        "nro_nota_historica": getattr(orden, "nro_nota_historica", None),
+        "serial_historico": getattr(orden, "serial_historico", None),
+        "marca_modelo_historico": getattr(orden, "marca_modelo_historico", None),
+        "descripcion_componente_historico": getattr(orden, "descripcion_componente_historico", None),
+        "sucursal_venta_original": getattr(orden, "sucursal_venta_original", None),
+        "trae_cargador": bool(getattr(orden, "trae_cargador", False)),
+        "excepcion_fuera_plazo": bool(getattr(orden, "excepcion_fuera_plazo", False)),
+        "tipo_resolucion": getattr(orden, "tipo_resolucion", None),
+        "equipo_sustituto_id": getattr(orden, "equipo_sustituto_id", None),
+        "articulo_sustituto_id": getattr(orden, "articulo_sustituto_id", None),
+        "costo_garantia_usd": float(getattr(orden, "costo_garantia_usd", 0) or 0),
     }
 
 

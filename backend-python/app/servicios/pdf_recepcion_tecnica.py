@@ -96,10 +96,15 @@ def generar_pdf_recepcion_tecnica(orden: OrdenRecepcionTecnica) -> bytes:
     ancho_util = ancho - 2 * margen_x
 
     es_garantia = orden.tipo_orden == TipoOrdenRecepcion.GARANTIA.value
+    es_historica = bool(getattr(orden, "es_venta_historica", False))
     titulo_doc = (
-        "COMPROBANTE DE RECEPCIÓN DE GARANTÍA"
-        if es_garantia
-        else "COMPROBANTE DE RECEPCIÓN DE SERVICIO TÉCNICO"
+        "COMPROBANTE DE RECEPCIÓN — GARANTÍA HISTÓRICA"
+        if (es_garantia and es_historica)
+        else (
+            "COMPROBANTE DE RECEPCIÓN DE GARANTÍA"
+            if es_garantia
+            else "COMPROBANTE DE RECEPCIÓN DE SERVICIO TÉCNICO"
+        )
     )
 
     tz = ZoneInfo(configuracion.ZONA_HORARIA)
@@ -123,7 +128,12 @@ def generar_pdf_recepcion_tecnica(orden: OrdenRecepcionTecnica) -> bytes:
     c.setFillColor(NEGRO)
     c.setFont("Helvetica-Bold", 8.5)
     c.drawString(margen_x + 8, y - 12, f"Código: {orden.codigo}")
-    c.drawString(margen_x + 150, y - 12, f"Tipo: {'GARANTÍA' if es_garantia else 'SERVICIO TÉCNICO'}")
+    tipo_txt = (
+        "GARANTÍA HISTÓRICA"
+        if (es_garantia and es_historica)
+        else ("GARANTÍA" if es_garantia else "SERVICIO TÉCNICO")
+    )
+    c.drawString(margen_x + 145, y - 12, f"Tipo: {tipo_txt}")
     c.drawString(margen_x + 335, y - 12, f"Estado: {orden.estado.replace('_', ' ')}")
     c.setFont("Helvetica", 8.5)
     c.drawString(margen_x + 8, y - 24, f"Recibido por (Encargado): {encargado_nom}")
@@ -149,18 +159,27 @@ def generar_pdf_recepcion_tecnica(orden: OrdenRecepcionTecnica) -> bytes:
 
     # 2. Datos de la Nota de Venta (SOLO GARANTÍA)
     if es_garantia:
-        y = _dibujar_seccion(c, "2. Datos de la Nota de Venta (Respaldo de Garantía)", margen_x, y, ancho_util)
+        titulo_sec2 = (
+            "2. Respaldo de Compra Previa (GARANTÍA HISTÓRICA)"
+            if es_historica
+            else "2. Datos de la Nota de Venta (Respaldo de Garantía)"
+        )
+        y = _dibujar_seccion(c, titulo_sec2, margen_x, y, ancho_util)
+        nota_ref = (
+            getattr(orden, "nro_nota_historica", None) or orden.numero_nota_venta or "No indicada"
+        )
+        fecha_ref = getattr(orden, "fecha_compra_original", None) or orden.fecha_venta
         c.setFont("Helvetica-Bold", 8.5)
-        c.drawString(margen_x + 6, y, "N° Nota de Venta:")
+        c.drawString(margen_x + 6, y, "N° Nota / Ref:")
         c.setFont("Helvetica", 8.5)
-        c.drawString(margen_x + 95, y, orden.numero_nota_venta or "No indicada")
+        c.drawString(margen_x + 82, y, str(nota_ref)[:28])
         c.setFont("Helvetica-Bold", 8.5)
-        c.drawString(margen_x + 225, y, "Fecha de Venta:")
+        c.drawString(margen_x + 225, y, "Fecha Compra:")
         c.setFont("Helvetica", 8.5)
         c.drawString(
-            margen_x + 300,
+            margen_x + 298,
             y,
-            orden.fecha_venta.strftime("%d/%m/%Y") if orden.fecha_venta else "-",
+            fecha_ref.strftime("%d/%m/%Y") if fecha_ref else "-",
         )
         c.setFont("Helvetica-Bold", 8.5)
         c.drawString(margen_x + 390, y, "Días Transcurridos:")
@@ -171,6 +190,23 @@ def generar_pdf_recepcion_tecnica(orden: OrdenRecepcionTecnica) -> bytes:
             else "-"
         )
         c.drawString(margen_x + 478, y, dias_txt)
+        if es_historica:
+            y -= 14
+            sede_orig = getattr(orden, "sucursal_venta_original", None) or "No indicada"
+            tipo_it = getattr(orden, "tipo_item", "EQUIPO") or "EQUIPO"
+            carg_txt = "Sí" if bool(getattr(orden, "trae_cargador", False)) else "No"
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawString(margen_x + 6, y, "Sede Compra Original:")
+            c.setFont("Helvetica", 8.5)
+            c.drawString(margen_x + 112, y, str(sede_orig)[:30])
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawString(margen_x + 275, y, "Tipo Ítem:")
+            c.setFont("Helvetica", 8.5)
+            c.drawString(margen_x + 325, y, tipo_it)
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawString(margen_x + 410, y, "Trae Cargador:")
+            c.setFont("Helvetica", 8.5)
+            c.drawString(margen_x + 482, y, carg_txt)
         y -= 18
 
     # 3. Detalles del Equipo

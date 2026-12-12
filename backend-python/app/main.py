@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -545,6 +545,20 @@ def asegurar_columnas_compatibles() -> None:
             ("instrumento_pago_id", "INTEGER NULL"),
             ("referencia_pago_ingreso", "VARCHAR(120) NOT NULL DEFAULT ''"),
             ("pago_ingreso_id", "INTEGER NULL"),
+            ("es_venta_historica", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tipo_item", "VARCHAR(20) NOT NULL DEFAULT 'EQUIPO'"),
+            ("fecha_compra_original", "DATE NULL"),
+            ("nro_nota_historica", "VARCHAR(80) NULL"),
+            ("serial_historico", "VARCHAR(120) NULL"),
+            ("marca_modelo_historico", "VARCHAR(200) NULL"),
+            ("descripcion_componente_historico", "TEXT NULL"),
+            ("sucursal_venta_original", "VARCHAR(120) NULL"),
+            ("trae_cargador", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("excepcion_fuera_plazo", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tipo_resolucion", "VARCHAR(30) NULL"),
+            ("equipo_sustituto_id", "INTEGER NULL"),
+            ("articulo_sustituto_id", "INTEGER NULL"),
+            ("costo_garantia_usd", "NUMERIC(12, 2) NOT NULL DEFAULT 0"),
         ]
         for nombre_col, ddl_col in nuevas_ort:
             if nombre_col not in columnas_ort:
@@ -816,6 +830,7 @@ app.include_router(importaciones_trazabilidad.enrutador)
 app.include_router(taller.enrutador)
 app.include_router(preparacion_masiva.enrutador)
 app.include_router(recepcion_tecnica.enrutador)
+app.include_router(garantias.enrutador)
 app.include_router(ventas_vivo.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)

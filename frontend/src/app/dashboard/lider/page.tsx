@@ -104,6 +104,7 @@ interface CasoItem {
   estado: string;
   dias_abiertos: number;
   fecha_ingreso: string;
+  es_venta_historica?: boolean;
 }
 
 const URL_BASE_API =
@@ -158,7 +159,57 @@ export default function PaginaPanelLiderVentas() {
         if (filtroCasoGrupo !== "TODAS") params.set("grupo_estado", filtroCasoGrupo);
         if (sucursalId) params.set("sucursal_id", sucursalId);
         const data = await solicitarApi<CasoItem[]>(`/api/taller/casos?${params.toString()}`);
-        setCasos(Array.isArray(data) ? data : []);
+        let lista: CasoItem[] = Array.isArray(data) ? data : [];
+        if (tab === "garantias") {
+          const gParams = new URLSearchParams();
+          if (sucursalId) gParams.set("sucursal_id", sucursalId);
+          const garResp = await solicitarApi<
+            Array<{
+              id: number;
+              codigo: string;
+              sucursal_nombre?: string;
+              cliente_nombre?: string;
+              serial?: string;
+              serial_historico?: string | null;
+              modelo?: string;
+              falla_declarada_cliente?: string;
+              tecnico_asignado_nombre?: string;
+              estado: string;
+              fecha_recepcion?: string | null;
+              es_venta_historica?: boolean;
+            }>
+          >(`/api/garantias${gParams.toString() ? `?${gParams.toString()}` : ""}`).catch(() => []);
+          const mapeadas: CasoItem[] = (Array.isArray(garResp) ? garResp : [])
+            .filter((g) => {
+              const cerrada =
+                g.estado === "RESUELTO_ENTREGADO" || g.estado === "NO_REPARADO_ENTREGADO";
+              if (filtroCasoGrupo === "ENTREGADAS") return cerrada;
+              if (filtroCasoGrupo === "PENDIENTES") return !cerrada;
+              return true;
+            })
+            .map((g) => ({
+              id: 1000000 + g.id,
+              numero_caso: g.codigo,
+              tipo: "GARANTIA",
+              sucursal: g.sucursal_nombre || "General",
+              cliente: g.cliente_nombre || "Cliente",
+              serial_o_codigo: g.serial_historico || g.serial || "-",
+              descripcion_equipo: g.modelo || "Equipo / Componente",
+              falla_reportada: g.falla_declarada_cliente || "",
+              tecnico: g.tecnico_asignado_nombre || null,
+              estado: g.estado === "RESUELTO_ENTREGADO" ? "ENTREGADO" : g.estado,
+              dias_abiertos: g.fecha_recepcion
+                ? Math.max(
+                    0,
+                    Math.floor((Date.now() - new Date(g.fecha_recepcion).getTime()) / 86400000)
+                  )
+                : 0,
+              fecha_ingreso: g.fecha_recepcion || new Date().toISOString(),
+              es_venta_historica: Boolean(g.es_venta_historica),
+            }));
+          lista = [...mapeadas, ...lista];
+        }
+        setCasos(lista);
       }
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "No se pudieron cargar los datos del panel.");
@@ -609,7 +660,14 @@ export default function PaginaPanelLiderVentas() {
                     casos.map((c) => (
                       <tr key={c.id} className="hover:bg-slate-50">
                         <td className="px-4 py-2.5 font-mono font-bold text-[#003566]">
-                          <div>{c.numero_caso}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span>{c.numero_caso}</span>
+                            {c.es_venta_historica && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-sans text-[10px] font-bold text-amber-800 border border-amber-200">
+                                Histórica
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-slate-400">{c.fecha_ingreso.slice(0, 10)}</div>
                         </td>
                         <td className="px-4 py-2.5 font-semibold">{c.cliente}</td>

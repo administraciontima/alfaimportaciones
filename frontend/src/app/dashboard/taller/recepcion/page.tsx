@@ -94,6 +94,15 @@ interface OrdenRecepcion {
   instrumento_pago_id: number | null;
   referencia_pago_ingreso: string;
   pago_ingreso_id: number | null;
+  es_venta_historica?: boolean;
+  tipo_item?: "EQUIPO" | "COMPONENTE";
+  fecha_compra_original?: string | null;
+  nro_nota_historica?: string | null;
+  serial_historico?: string | null;
+  sucursal_venta_original?: string | null;
+  trae_cargador?: boolean;
+  excepcion_fuera_plazo?: boolean;
+  tipo_resolucion?: string | null;
 }
 
 const ACCESORIOS_OPCIONES = [
@@ -221,6 +230,14 @@ export default function PaginaRecepcionTecnica() {
 
   // Formulario Nueva Recepción
   const [tipoOrden, setTipoOrden] = useState<"GARANTIA" | "SERVICIO_TECNICO">("GARANTIA");
+  const [esVentaHistorica, setEsVentaHistorica] = useState(false);
+  const [tipoItemHist, setTipoItemHist] = useState<"EQUIPO" | "COMPONENTE">("EQUIPO");
+  const [fechaCompraOriginal, setFechaCompraOriginal] = useState("");
+  const [nroNotaHistorica, setNroNotaHistorica] = useState("");
+  const [sucursalVentaOriginal, setSucursalVentaOriginal] = useState("Local T38");
+  const [descComponenteHist, setDescComponenteHist] = useState("");
+  const [traeCargador, setTraeCargador] = useState(false);
+  const [excepcionFueraPlazo, setExcepcionFueraPlazo] = useState(false);
   const [busquedaVenta, setBusquedaVenta] = useState("");
   const [resultadosVentas, setResultadosVentas] = useState<VentaBusquedaItem[]>([]);
   const [buscandoVentas, setBuscandoVentas] = useState(false);
@@ -466,7 +483,36 @@ export default function PaginaRecepcionTecnica() {
         payload.referencia_pago_ingreso = referenciaPagoIngreso.trim();
       }
 
-      const creada = await solicitarApi<OrdenRecepcion>("/api/recepcion-tecnica", {
+      const esGarantiaHist = tipoOrden === "GARANTIA" && esVentaHistorica;
+      const endpointCrear = esGarantiaHist ? "/api/garantias" : "/api/recepcion-tecnica";
+
+      if (esGarantiaHist) {
+        if (!fechaCompraOriginal) {
+          setError("Indica la fecha de compra original para la garantía histórica.");
+          setGuardando(false);
+          return;
+        }
+        if (tipoItemHist === "EQUIPO" && !serial.trim()) {
+          setError("El serial del equipo es obligatorio para garantías históricas de equipos.");
+          setGuardando(false);
+          return;
+        }
+        payload.es_venta_historica = true;
+        payload.tipo_item = tipoItemHist;
+        payload.fecha_compra_original = fechaCompraOriginal;
+        payload.nro_nota_historica = nroNotaHistorica.trim() || null;
+        payload.serial_historico = serial.trim().toUpperCase() || null;
+        payload.marca_modelo_historico = [marca.trim(), modelo.trim()].filter(Boolean).join(" ") || null;
+        payload.descripcion_componente_historico = descComponenteHist.trim() || null;
+        payload.sucursal_venta_original = sucursalVentaOriginal.trim() || null;
+        payload.trae_cargador = traeCargador;
+        payload.excepcion_fuera_plazo = excepcionFueraPlazo;
+        if (tipoItemHist === "COMPONENTE" && !modelo.trim()) {
+          payload.modelo = descComponenteHist.trim().slice(0, 160) || "Componente Histórico";
+        }
+      }
+
+      const creada = await solicitarApi<OrdenRecepcion>(endpointCrear, {
         method: "POST",
         body: JSON.stringify(payload),
       });
@@ -475,6 +521,14 @@ export default function PaginaRecepcionTecnica() {
       await abrirPdf(creada.id, creada.codigo);
 
       // Limpiar formulario
+      setEsVentaHistorica(false);
+      setTipoItemHist("EQUIPO");
+      setFechaCompraOriginal("");
+      setNroNotaHistorica("");
+      setSucursalVentaOriginal("Local T38");
+      setDescComponenteHist("");
+      setTraeCargador(false);
+      setExcepcionFueraPlazo(false);
       setVentaSeleccionada(null);
       setClienteId(null);
       setClienteNombre("");
@@ -718,9 +772,187 @@ export default function PaginaRecepcionTecnica() {
             </button>
           </div>
 
-          {/* Bloque Nota de Venta: SOLO cuando tipoOrden === GARANTIA */}
+          {/* Bloque Garantía: Selector Venta en Sistema vs Garantía Histórica */}
           {tipoOrden === "GARANTIA" && (
-            <div className="bg-white rounded-xl border border-blue-200 p-4 space-y-3">
+            <div className="bg-white rounded-xl border border-blue-200 p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEsVentaHistorica(false);
+                    setError(null);
+                  }}
+                  className={`px-3.5 py-2.5 rounded-lg border text-left text-xs font-semibold transition ${
+                    !esVentaHistorica
+                      ? "border-[#003566] bg-[#EDF3FA] text-[#003566]"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  1. Venta registrada en el sistema
+                  <div className="text-[11px] font-normal text-slate-500 mt-0.5">
+                    Buscar por N° de Nota o Serial del ERP
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEsVentaHistorica(true);
+                    setVentaSeleccionada(null);
+                    setResultadosVentas([]);
+                    setEquipoId(null);
+                    setError(null);
+                  }}
+                  className={`px-3.5 py-2.5 rounded-lg border text-left text-xs font-semibold transition ${
+                    esVentaHistorica
+                      ? "border-amber-600 bg-amber-50 text-amber-900"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  2. Venta anterior al sistema (Garantía Histórica)
+                  <div className="text-[11px] font-normal text-slate-500 mt-0.5">
+                    Sin alterar ventas, caja ni comisiones del mes
+                  </div>
+                </button>
+              </div>
+
+              {esVentaHistorica ? (
+                <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/40 p-3.5">
+                  {(() => {
+                    const diasHist = fechaCompraOriginal
+                      ? Math.max(
+                          0,
+                          Math.floor(
+                            (Date.now() - new Date(`${fechaCompraOriginal}T12:00:00`).getTime()) /
+                              (1000 * 60 * 60 * 24)
+                          )
+                        )
+                      : null;
+                    const fueraDePlazo = diasHist !== null && diasHist > 180;
+                    const puedeExcepcion =
+                      usuario?.rol === "DIRECCION" ||
+                      usuario?.rol === "ADMINISTRACION" ||
+                      String(usuario?.rol || "") === "DIRECTOR";
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-amber-900">
+                            Datos de Compra Previa al Sistema
+                          </span>
+                          {diasHist !== null && (
+                            <span
+                              className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                                fueraDePlazo
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {fueraDePlazo
+                                ? `Fuera de 6 meses — ${diasHist} días`
+                                : `Dentro de garantía — ${diasHist} días`}
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Fecha de compra original *
+                            </label>
+                            <input
+                              type="date"
+                              required
+                              value={fechaCompraOriginal}
+                              onChange={(e) => setFechaCompraOriginal(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              N° Nota / Factura anterior
+                            </label>
+                            <input
+                              type="text"
+                              value={nroNotaHistorica}
+                              onChange={(e) => setNroNotaHistorica(e.target.value)}
+                              placeholder="Ej. NF-00412"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Sede donde compró
+                            </label>
+                            <select
+                              value={sucursalVentaOriginal}
+                              onChange={(e) => setSucursalVentaOriginal(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            >
+                              <option value="Local T38">Local T38</option>
+                              <option value="Local V30-V31">Local V30-V31</option>
+                              <option value="Almacén Guaparo Norte">Almacén Guaparo Norte</option>
+                              <option value="Otra / Venta Online">Otra / Venta Online</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Tipo de ítem *
+                            </label>
+                            <select
+                              value={tipoItemHist}
+                              onChange={(e) =>
+                                setTipoItemHist(e.target.value as "EQUIPO" | "COMPONENTE")
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            >
+                              <option value="EQUIPO">Equipo (Laptop)</option>
+                              <option value="COMPONENTE">Componente / Accesorio</option>
+                            </select>
+                          </div>
+                          {tipoItemHist === "COMPONENTE" && (
+                            <div className="sm:col-span-2">
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                Descripción del componente / accesorio *
+                              </label>
+                              <input
+                                type="text"
+                                value={descComponenteHist}
+                                onChange={(e) => {
+                                  setDescComponenteHist(e.target.value);
+                                  if (!modelo.trim()) setModelo(e.target.value);
+                                }}
+                                placeholder="Ej. Memoria RAM 16GB DDR4 / Cargador USB-C 65W"
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                              />
+                            </div>
+                          )}
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 pt-4 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={traeCargador}
+                              onChange={(e) => setTraeCargador(e.target.checked)}
+                              className="rounded border-slate-300"
+                            />
+                            ¿Trae cargador?
+                          </label>
+                        </div>
+                        {fueraDePlazo && puedeExcepcion && (
+                          <label className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={excepcionFueraPlazo}
+                              onChange={(e) => setExcepcionFueraPlazo(e.target.checked)}
+                              className="rounded border-red-400"
+                            />
+                            Aprobar excepción fuera de plazo (&gt;180 días) — queda auditado
+                          </label>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : (
+                <>
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-blue-900 flex items-center gap-2">
                   <FileText className="w-4 h-4" /> Buscar Nota de Venta (Respaldo de Garantía)
@@ -812,6 +1044,8 @@ export default function PaginaRecepcionTecnica() {
                     Quitar vínculo
                   </button>
                 </div>
+              )}
+                </>
               )}
             </div>
           )}
@@ -1280,6 +1514,11 @@ export default function PaginaRecepcionTecnica() {
                       >
                         {o.tipo_orden === "GARANTIA" ? "GARANTÍA" : "SERVICIO TÉCNICO"}
                       </span>
+                      {o.es_venta_historica && (
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                          Histórica
+                        </span>
+                      )}
                       <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                         {o.estado.replaceAll("_", " ")}
                       </span>
