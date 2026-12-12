@@ -48,7 +48,7 @@ def entorno():
     )
     inst_efe = (
         bd.query(InstrumentoFinanciero)
-        .filter(InstrumentoFinanciero.nombre == "Efectivo divisas")
+        .filter(InstrumentoFinanciero.nombre == "CASH USD VALENCIA")
         .first()
     )
     assert suc is not None and inst_efe is not None

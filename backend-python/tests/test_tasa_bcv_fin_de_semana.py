@@ -270,7 +270,7 @@ def test_venta_en_sabado_usa_tasa_lunes_y_balance_cuadra_en_cero(entorno, monkey
             "sucursal_id": suc_id,
             "fecha": sabado.isoformat(),
             "origen_venta": "PASILLO",
-            "items": [{"articulo_id": art_id, "cantidad": 1}],
+            "items": [{"articulo_id": art_id, "cantidad": 1, "precio_pactado_usd": 100.0}],
             "pagos": [
                 {
                     "instrumento_id": inst_bs_id,

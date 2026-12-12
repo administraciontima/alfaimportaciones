@@ -65,7 +65,7 @@ def entorno():
             .all()
         )
 
-    inst_efe = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == "Efectivo divisas").first()
+    inst_efe = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == "CASH USD VALENCIA").first()
     inst_cashea = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre.ilike("%cashea%")).first()
     assert inst_efe is not None and inst_cashea is not None
 

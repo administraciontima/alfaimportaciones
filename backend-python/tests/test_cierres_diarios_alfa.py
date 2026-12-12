@@ -48,11 +48,11 @@ def entorno():
 
     # Sembrar saldos iniciales en cajas/bancos para probar cuadre exacto
     for inst in bd.query(InstrumentoFinanciero).all():
-        if inst.nombre == "Efectivo divisas":
+        if inst.nombre == "CASH USD VALENCIA":
             inst.saldo_inicial = Decimal("500.00")
-        elif inst.nombre == "Zelle":
+        elif inst.nombre == "ZELLE BASIK":
             inst.saldo_inicial = Decimal("1000.00")
-        elif inst.nombre == "Bancamiga (Bs)":
+        elif inst.nombre == "BANCAMIGA ALFA JURIDICO":
             inst.saldo_inicial = Decimal("20000.00")
 
     admin_user = bd.query(Usuario).filter(Usuario.correo == "direccion@alfaimportaciones.com").first()
@@ -184,8 +184,8 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             "entrega": "Tienda",
             "sin_cargador": True, "items": [{"equipo_id": eqs["CD-S1-1"]["id"], "cantidad": 1}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"]["id"], "monto_moneda_origen": 200.0},
-                {"instrumento_id": insts["Zelle"]["id"], "monto_moneda_origen": 100.0, "referencia": "ZEL-S1"},
+                {"instrumento_id": insts["CASH USD VALENCIA"]["id"], "monto_moneda_origen": 200.0},
+                {"instrumento_id": insts["ZELLE BASIK"]["id"], "monto_moneda_origen": 100.0, "referencia": "ZEL-S1"},
             ],
         },
     )
@@ -205,7 +205,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             "entrega": "Tienda",
             "sin_cargador": True, "items": [{"equipo_id": eqs["CD-S2-1"]["id"], "cantidad": 1}],
             "pagos": [
-                {"instrumento_id": insts["Bancamiga (Bs)"]["id"], "monto_moneda_origen": 42000.0, "referencia": "BM-S2"},
+                {"instrumento_id": insts["BANCAMIGA ALFA JURIDICO"]["id"], "monto_moneda_origen": 42000.0, "referencia": "BM-S2"},
             ],
         },
     )
@@ -223,7 +223,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             "numero_orden_cashea": "CSH-S2-001",
             "sin_cargador": True, "items": [{"equipo_id": eqs["CD-S2-2"]["id"], "cantidad": 1}],
             "pagos": [
-                {"instrumento_id": insts["Efectivo divisas"]["id"], "monto_moneda_origen": 180.0},
+                {"instrumento_id": insts["CASH USD VALENCIA"]["id"], "monto_moneda_origen": 180.0},
                 {"instrumento_id": insts["Cashea · financiado"]["id"], "monto_moneda_origen": 30000.0, "referencia": "CSH-S2"},
             ],
         },
@@ -270,7 +270,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
         [
             Pago(
                 venta_id=None,
-                instrumento_id=insts["Efectivo divisas"]["id"],
+                instrumento_id=insts["CASH USD VALENCIA"]["id"],
                 fecha=hoy,
                 tipo_movimiento=TipoMovimientoPago.EGRESO.value,
                 tipo_documento=TipoDocumentoPago.GASTO.value,
@@ -288,7 +288,7 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
             ),
             Pago(
                 venta_id=None,
-                instrumento_id=insts["Zelle"]["id"],
+                instrumento_id=insts["ZELLE BASIK"]["id"],
                 fecha=hoy,
                 tipo_movimiento=TipoMovimientoPago.EGRESO.value,
                 tipo_documento=TipoDocumentoPago.GASTO.value,
@@ -384,20 +384,20 @@ def test_cierres_diarios_tienda_vs_general_rbac_y_cuadre_saldos(entorno):
     # Verificar saldos concretos de Efectivo divisas, Zelle y Bancamiga (Bs)
     cajas_map = {c["nombre"]: c for c in d_gen["saldos_cajas"]}
     # Efectivo divisas: 500 + (200 + 180) - 25 = 855.00
-    assert cajas_map["Efectivo divisas"]["saldo_inicial"] == 500.0
-    assert cajas_map["Efectivo divisas"]["entradas"] == 380.0
-    assert cajas_map["Efectivo divisas"]["salidas"] == 25.0
-    assert cajas_map["Efectivo divisas"]["saldo_final"] == 855.0
+    assert cajas_map["CASH USD VALENCIA"]["saldo_inicial"] == 500.0
+    assert cajas_map["CASH USD VALENCIA"]["entradas"] == 380.0
+    assert cajas_map["CASH USD VALENCIA"]["salidas"] == 25.0
+    assert cajas_map["CASH USD VALENCIA"]["saldo_final"] == 855.0
     # Zelle: 1000 + 100 - 150 = 950.00
-    assert cajas_map["Zelle"]["saldo_inicial"] == 1000.0
-    assert cajas_map["Zelle"]["entradas"] == 100.0
-    assert cajas_map["Zelle"]["salidas"] == 150.0
-    assert cajas_map["Zelle"]["saldo_final"] == 950.0
+    assert cajas_map["ZELLE BASIK"]["saldo_inicial"] == 1000.0
+    assert cajas_map["ZELLE BASIK"]["entradas"] == 100.0
+    assert cajas_map["ZELLE BASIK"]["salidas"] == 150.0
+    assert cajas_map["ZELLE BASIK"]["saldo_final"] == 950.0
     # Bancamiga (Bs): 20000 + 42000 - 0 = 62000.00 Bs (620.00 USD a BCV 100)
-    assert cajas_map["Bancamiga (Bs)"]["saldo_inicial"] == 20000.0
-    assert cajas_map["Bancamiga (Bs)"]["entradas"] == 42000.0
-    assert cajas_map["Bancamiga (Bs)"]["saldo_final"] == 62000.0
-    assert cajas_map["Bancamiga (Bs)"]["saldo_final_usd"] == 620.0
+    assert cajas_map["BANCAMIGA ALFA JURIDICO"]["saldo_inicial"] == 20000.0
+    assert cajas_map["BANCAMIGA ALFA JURIDICO"]["entradas"] == 42000.0
+    assert cajas_map["BANCAMIGA ALFA JURIDICO"]["saldo_final"] == 62000.0
+    assert cajas_map["BANCAMIGA ALFA JURIDICO"]["saldo_final_usd"] == 620.0
 
     # Operación general: 1 traslado despachado/recibido + 1 venta Cashea
     assert d_gen["operacion_general"]["traslados_recibidos_hoy"] == 1

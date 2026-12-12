@@ -40,10 +40,10 @@ def entorno():
     ejecutar_semilla_contabilidad(bd)
 
     suc = bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
-    inst_efe = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == "Efectivo divisas").first()
+    inst_efe = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == "CASH USD VALENCIA").first()
     inst_cashea = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre.ilike("%cashea%")).first()
     inst_cxc = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre.ilike("%cuenta por cobrar%")).first()
-    inst_zelle = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre == "Zelle").first()
+    inst_zelle = bd.query(InstrumentoFinanciero).filter(InstrumentoFinanciero.nombre.ilike("%zelle%")).first()
     assert suc and inst_efe and inst_cashea and inst_cxc and inst_zelle
 
     ids = {

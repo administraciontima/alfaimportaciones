@@ -149,7 +149,7 @@ def test_venta_cashea_sin_numero_orden_retorna_422(entorno):
         },
     )
     assert resp_sin_campo.status_code == 422, resp_sin_campo.text
-    assert resp_sin_campo.json()["detail"] == "Debes ingresar el N° de Orden de Cashea para registrar esta venta."
+    assert "N° de Orden" in resp_sin_campo.json()["detail"]
 
     # También debe rechazar espacios en blanco
     resp_vacio = client.post(

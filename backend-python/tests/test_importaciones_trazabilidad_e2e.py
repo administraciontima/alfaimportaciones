@@ -175,7 +175,7 @@ def test_ciclo_completo_importacion_recepcion_preparacion_venta_garantia_trazabi
             "entrega": "Tienda",
             "sin_cargador": True,
             "items": [{"equipo_id": eq_map["TRZ-PREP-01"]["id"], "cantidad": 1}],
-            "pagos": [{"instrumento_id": insts["Efectivo divisas"], "monto_moneda_origen": 450.0}],
+            "pagos": [{"instrumento_id": insts["CASH USD VALENCIA"], "monto_moneda_origen": 450.0}],
         },
     )
     assert r_vta.status_code == 201, r_vta.text

@@ -142,7 +142,7 @@ def test_alerta_obligatoria_cargador_tres_casos(entorno):
         i["nombre"]: i
         for i in client.get("/api/finanzas/instrumentos", headers=h).json()
     }
-    inst_usd = insts["Efectivo divisas"]["id"]
+    inst_usd = insts["CASH USD VALENCIA"]["id"]
 
     # CASO (a): Equipo solo SIN cargador y SIN desbloqueo -> HTTP 422
     r_bloq = client.post(
