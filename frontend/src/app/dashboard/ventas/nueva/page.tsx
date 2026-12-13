@@ -69,8 +69,11 @@ interface FilaPago {
   monto_moneda_origen: string;
   referencia: string;
   titular?: string;
+  parte_pago_marca?: string;
   parte_pago_serial: string;
   parte_pago_modelo: string;
+  parte_pago_trae_cargador?: boolean;
+  parte_pago_observaciones?: string;
 }
 
 const ROLES_VENDEDORES = new Set([
@@ -894,8 +897,11 @@ export default function PaginaNuevaVentaPOS() {
         monto_moneda_origen: Number(p.monto_moneda_origen),
         referencia: p.referencia.trim(),
         titular: (p.titular || "").trim(),
+        parte_pago_marca: (p.parte_pago_marca || "").trim() || null,
         parte_pago_serial: p.parte_pago_serial.trim() || null,
         parte_pago_modelo: p.parte_pago_modelo.trim() || null,
+        parte_pago_trae_cargador: Boolean(p.parte_pago_trae_cargador),
+        parte_pago_observaciones: (p.parte_pago_observaciones || "").trim() || null,
       }));
 
     const datosEntregaPayload =
@@ -2599,37 +2605,85 @@ export default function PaginaNuevaVentaPOS() {
                   )}
 
                   {esPartePago && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Serial recibido *"
-                        value={p.parte_pago_serial}
-                        onChange={(e) => {
-                          const copia = [...pagos];
-                          copia[idx] = {
-                            ...copia[idx],
-                            parte_pago_serial: e.target.value,
-                          };
-                          setPagos(copia);
-                        }}
-                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono"
-                      />
-                      <input
-                        type="text"
-                        required
-                        placeholder="Modelo recibido *"
-                        value={p.parte_pago_modelo}
-                        onChange={(e) => {
-                          const copia = [...pagos];
-                          copia[idx] = {
-                            ...copia[idx],
-                            parte_pago_modelo: e.target.value,
-                          };
-                          setPagos(copia);
-                        }}
-                        className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
-                      />
+                    <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/50 p-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Marca recibida * (ej. Lenovo)"
+                          value={p.parte_pago_marca || ""}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_marca: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Modelo recibido *"
+                          value={p.parte_pago_modelo}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_modelo: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          placeholder="Serial recibido *"
+                          value={p.parte_pago_serial}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_serial: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-amber-950 cursor-pointer px-1">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(p.parte_pago_trae_cargador)}
+                            onChange={(e) => {
+                              const copia = [...pagos];
+                              copia[idx] = {
+                                ...copia[idx],
+                                parte_pago_trae_cargador: e.target.checked,
+                              };
+                              setPagos(copia);
+                            }}
+                          />
+                          ¿Trae cargador?
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Observaciones físicas (pantalla, batería, carcasa...)"
+                          value={p.parte_pago_observaciones || ""}
+                          onChange={(e) => {
+                            const copia = [...pagos];
+                            copia[idx] = {
+                              ...copia[idx],
+                              parte_pago_observaciones: e.target.value,
+                            };
+                            setPagos(copia);
+                          }}
+                          className="sm:col-span-2 w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-amber-200 text-xs bg-white"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

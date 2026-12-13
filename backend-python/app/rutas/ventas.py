@@ -1044,29 +1044,42 @@ def crear_venta(
     for p_calc in calc["pagos"]:
         inst: InstrumentoFinanciero = p_calc["instrumento"]
         ent = p_calc["entrada"]
-        es_parte_pago = "parte de pago" in inst.nombre.lower()
+        es_parte_pago = (
+            (getattr(inst, "tipo_instrumento", "") or "").strip().upper() == "PARTE_PAGO"
+            or "parte de pago" in inst.nombre.lower()
+        )
 
         if es_parte_pago:
-            if not ent.parte_pago_serial or not ent.parte_pago_modelo:
+            marca_pp = (getattr(ent, "parte_pago_marca", None) or "").strip()
+            modelo_pp = (ent.parte_pago_modelo or "").strip()
+            serial_raw = (ent.parte_pago_serial or "").strip()
+            if not marca_pp or not serial_raw or not modelo_pp:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Para 'Equipo como parte de pago' debes indicar parte_pago_serial y parte_pago_modelo.",
+                    detail="Para 'Equipo como parte de pago' debes indicar parte_pago_marca, parte_pago_modelo y parte_pago_serial.",
                 )
-            serial_pp = normalizar_serial(ent.parte_pago_serial)
+            serial_pp = normalizar_serial(serial_raw)
             if bd.query(Equipo.id).filter(Equipo.serial == serial_pp).first():
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"El serial de parte de pago '{serial_pp}' ya existe en el inventario.",
                 )
+            valor_pp = Decimal(p_calc["usd_nominal"] or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            obs_pp = (getattr(ent, "parte_pago_observaciones", None) or "").strip()
+            trae_carg_pp = bool(getattr(ent, "parte_pago_trae_cargador", False))
+            nota_pp = f"Equipo recibido como parte de pago en {numero_venta}"
+            if obs_pp:
+                nota_pp = f"{nota_pp} · Obs: {obs_pp}"
+
             num_cmp = generar_correlativo(bd, Compra, Compra.numero_compra, "CMP")
             compra_pp = Compra(
                 numero_compra=num_cmp,
                 origen=OrigenCompra.PARTE_DE_PAGO.value,
                 fecha=fecha_op,
                 factura_orden=numero_venta,
-                monto_mercancia_usd=p_calc["usd_nominal"],
+                monto_mercancia_usd=valor_pp,
                 estado=EstadoCompra.RECIBIDA.value,
-                nota=f"Equipo recibido como parte de pago en {numero_venta}",
+                nota=nota_pp,
                 creado_por_id=usuario_actual.id,
             )
             bd.add(compra_pp)
@@ -1075,10 +1088,16 @@ def crear_venta(
             eq_pp = Equipo(
                 serial=serial_pp,
                 compra_id=compra_pp.id,
-                modelo=ent.parte_pago_modelo.strip(),
+                marca=marca_pp,
+                modelo=modelo_pp,
                 ubicacion_id=datos.sucursal_id,
                 estado=EstadoEquipo.POR_PREPARAR.value,
-                costo_compra_usd=p_calc["usd_nominal"],
+                costo_compra_usd=valor_pp,
+                primer_costo_usd=valor_pp,
+                costo_final_usd=valor_pp,
+                incluye_cargador=trae_carg_pp,
+                observaciones_tecnico=obs_pp,
+                nota=nota_pp,
                 recibido_por_id=usuario_actual.id,
                 fecha_recepcion=fecha_op,
             )
@@ -1090,7 +1109,7 @@ def crear_venta(
                     equipo_id=eq_pp.id,
                     sucursal_id=datos.sucursal_id,
                     cantidad=1,
-                    costo_unitario_usd=p_calc["usd_nominal"],
+                    costo_unitario_usd=valor_pp,
                     documento_ref=numero_venta,
                     motivo=f"Ingreso por parte de pago ({numero_venta})",
                     usuario_id=usuario_actual.id,
@@ -1252,18 +1271,31 @@ def crear_venta(
         if calc["estado"] == EstadoVenta.CON_SALDO.value
         else Decimal("0")
     )
+    pagos_parte_pago = [
+        p
+        for p in calc["pagos"]
+        if (
+            (getattr(p["instrumento"], "tipo_instrumento", "") or "").strip().upper() == "PARTE_PAGO"
+            or "parte de pago" in (p["instrumento"].nombre or "").lower()
+        )
+    ]
+    parte_pago_asiento = sum(
+        (Decimal(p["usd_nominal"] or 0) for p in pagos_parte_pago),
+        Decimal("0"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     if cxc_cashea_usd > Decimal("0"):
         inicial_liquida_usd = sum(
             (Decimal(p["usd_nominal"] or 0) for p in calc["pagos"] if es_instrumento_liquido(p["instrumento"])),
             Decimal("0"),
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         cobrado_liquido_usd = max(Decimal("0"), inicial_liquida_usd - vuelto_pm_usd)
-        total_vta_contable = (cobrado_liquido_usd + cxc_cashea_usd + saldo_cxc_usd).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        total_vta_contable = (
+            cobrado_liquido_usd + cxc_cashea_usd + parte_pago_asiento + saldo_cxc_usd
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     else:
         total_vta_contable = Decimal(calc["total_promo_usd"] or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        cobrado_liquido_usd = max(Decimal("0"), total_vta_contable - saldo_cxc_usd)
+        cobrado_liquido_usd = max(Decimal("0"), total_vta_contable - saldo_cxc_usd - parte_pago_asiento)
 
     total_vta_usd = Decimal(calc["total_promo_usd"] or 0)
     lineas_vta: list[dict[str, Any]] = []
@@ -1278,6 +1310,20 @@ def crear_venta(
                     if vuelto_pm_usd > 0
                     else (f"Inicial líquida Cashea {numero_venta}" if cxc_cashea_usd > 0 else f"Cobro {numero_venta}")
                 ),
+            }
+        )
+    if parte_pago_asiento > 0:
+        seriales_pp = ", ".join(
+            normalizar_serial(p["entrada"].parte_pago_serial)
+            for p in pagos_parte_pago
+            if p["entrada"].parte_pago_serial
+        )
+        lineas_vta.append(
+            {
+                "cuenta_codigo": "1.1.04",
+                "debe_usd": parte_pago_asiento,
+                "haber_usd": Decimal("0"),
+                "nota": f"Ingreso equipo parte de pago - Venta {numero_venta} - Serial {seriales_pp or 'S/N'}",
             }
         )
     if cxc_cashea_usd > 0:

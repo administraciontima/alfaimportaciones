@@ -30,6 +30,8 @@ interface CierreComercialResp {
     monto_total_usd: number;
     desglose_origen: Record<string, { cantidad: number; monto_usd: number }>;
     desglose_metodo_pago: Array<{ metodo: string; monto_usd: number }>;
+    canjes_no_liquidos?: Array<{ metodo: string; monto_usd: number }>;
+    total_canjes_no_liquidos_usd?: number;
   };
   por_asesor: Array<{
     asesor_id: number;
@@ -249,10 +251,12 @@ export default function PaginaCierreDiarioComercial() {
               </div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="text-[11px] font-bold uppercase text-slate-500">Métodos de Pago</p>
+              <p className="text-[11px] font-bold uppercase text-slate-500">
+                Cobros Líquidos (Efectivo / Zelle / Bs / Cashea)
+              </p>
               <div className="mt-1 space-y-0.5 text-xs">
                 {data.totales.desglose_metodo_pago.length === 0 ? (
-                  <span className="text-slate-400">Sin pagos</span>
+                  <span className="text-slate-400">Sin cobros líquidos</span>
                 ) : (
                   data.totales.desglose_metodo_pago.slice(0, 4).map((m) => (
                     <div key={m.metodo} className="flex justify-between">
@@ -262,6 +266,19 @@ export default function PaginaCierreDiarioComercial() {
                   ))
                 )}
               </div>
+              {data.totales.canjes_no_liquidos && data.totales.canjes_no_liquidos.length > 0 && (
+                <div className="mt-2.5 border-t border-amber-200 pt-2">
+                  <p className="text-[10px] font-black uppercase text-amber-800">
+                    Canjes / No Líquidos (Entran a Inventario)
+                  </p>
+                  {data.totales.canjes_no_liquidos.map((cj) => (
+                    <div key={cj.metodo} className="flex justify-between text-xs text-amber-900">
+                      <span className="truncate">{cj.metodo}:</span>
+                      <span className="font-bold">{formatearUsd(cj.monto_usd)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

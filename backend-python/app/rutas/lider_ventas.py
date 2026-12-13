@@ -383,6 +383,7 @@ def _construir_cierre_diario_comercial(
     total_monto = Decimal("0")
     por_origen: dict[str, dict[str, Any]] = defaultdict(lambda: {"cantidad": 0, "monto_usd": Decimal("0")})
     por_metodo: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    canjes_no_liquidos: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
     por_asesor: dict[int, dict[str, Any]] = {}
     detalle_lineas: list[dict[str, Any]] = []
 
@@ -401,7 +402,18 @@ def _construir_cierre_diario_comercial(
             if p.anulado:
                 continue
             nom_m = p.instrumento.nombre if p.instrumento else "Pago"
-            por_metodo[nom_m] += _q2(p.usd_nominal or p.usd_real or 0)
+            es_pp = (
+                p.instrumento is not None
+                and (
+                    (getattr(p.instrumento, "tipo_instrumento", "") or "").strip().upper() == "PARTE_PAGO"
+                    or "parte de pago" in nom_m.lower()
+                )
+            )
+            monto_p = _q2(p.usd_nominal or p.usd_real or 0)
+            if es_pp:
+                canjes_no_liquidos[nom_m] += monto_p
+            else:
+                por_metodo[nom_m] += monto_p
             if nom_m not in metodos_v:
                 metodos_v.append(nom_m)
         metodo_txt = ", ".join(metodos_v) or "Contado"
@@ -502,9 +514,14 @@ def _construir_cierre_diario_comercial(
             )
     if por_metodo:
         lineas_wa.append("")
-        lineas_wa.append("*Métodos de Pago:*")
+        lineas_wa.append("*Cobros Líquidos (Efectivo / Zelle / Bs / Cashea):*")
         for mk, mv in sorted(por_metodo.items(), key=lambda x: x[1], reverse=True):
             lineas_wa.append(f"• {mk}: ${_r2(mv):,.2f}")
+    if canjes_no_liquidos:
+        lineas_wa.append("")
+        lineas_wa.append("*Canjes / No Líquidos (Entran a Inventario):*")
+        for ck, cv in sorted(canjes_no_liquidos.items(), key=lambda x: x[1], reverse=True):
+            lineas_wa.append(f"• {ck}: ${_r2(cv):,.2f}")
 
     sucursales = (
         bd.query(Sucursal)
@@ -528,6 +545,11 @@ def _construir_cierre_diario_comercial(
                 {"metodo": k, "monto_usd": _r2(v)}
                 for k, v in sorted(por_metodo.items(), key=lambda x: x[1], reverse=True)
             ],
+            "canjes_no_liquidos": [
+                {"metodo": k, "monto_usd": _r2(v)}
+                for k, v in sorted(canjes_no_liquidos.items(), key=lambda x: x[1], reverse=True)
+            ],
+            "total_canjes_no_liquidos_usd": _r2(sum(canjes_no_liquidos.values(), Decimal("0"))),
         },
         "por_asesor": resumen_asesores,
         "detalle": detalle_lineas,
@@ -577,7 +599,18 @@ def descargar_cierre_diario_comercial_pdf(
         f"{data['totales']['unidades_vendidas']} unidades  ·  "
         f"${data['totales']['monto_total_usd']:,.2f} USD",
     )
-    y -= 22
+    y -= 14
+    if data["totales"].get("canjes_no_liquidos"):
+        c.setFont("Helvetica-Bold", 8.5)
+        c.setFillColor(colors.HexColor("#92400E"))
+        c.drawString(
+            40,
+            y,
+            f"Canjes / No Líquidos (Entran a Inventario): ${data['totales'].get('total_canjes_no_liquidos_usd', 0):,.2f} USD (separado de cobros líquidos)",
+        )
+        c.setFillColor(colors.HexColor("#001D3D"))
+        y -= 14
+    y -= 8
 
     # Resumen por Asesor
     c.setFont("Helvetica-Bold", 9.5)
@@ -672,6 +705,15 @@ def descargar_cierre_diario_comercial_excel(
             a["ventas_lead"], a["ventas_pasillo"], a["ventas_otros"],
             a["meta_diaria_usd"], a["monto_total_usd"],
         ])
+    ws1.append([])
+    ws1.append(["Cobros Líquidos (Efectivo / Zelle / Bs / Cashea)", "Monto USD"])
+    for m in data["totales"]["desglose_metodo_pago"]:
+        ws1.append([m["metodo"], m["monto_usd"]])
+    if data["totales"].get("canjes_no_liquidos"):
+        ws1.append([])
+        ws1.append(["Canjes / No Líquidos (Entran a Inventario)", "Monto USD"])
+        for cj in data["totales"]["canjes_no_liquidos"]:
+            ws1.append([cj["metodo"], cj["monto_usd"]])
 
     ws2 = wb.create_sheet("Detalle_Ventas_Equipos")
     cols2 = ["N° Nota", "Asesor", "Cliente", "Sede", "Producto / Equipo", "Serial / SKU", "Cant.", "Origen", "Método Pago", "Monto USD"]
