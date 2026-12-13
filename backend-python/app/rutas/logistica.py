@@ -131,12 +131,33 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "guia_id": equipo.guia_id,
         "numero_guia": equipo.guia.numero_guia if equipo.guia else None,
         "modelo": equipo.modelo,
+        "marca": getattr(equipo, "marca", "") or "",
+        "procesador": getattr(equipo, "procesador", "") or "",
+        "ram_detectada": getattr(equipo, "ram_detectada", "") or "",
+        "disco_detectado": getattr(equipo, "disco_detectado", "") or "",
         "configuracion": equipo.configuracion,
         "categoria": equipo.categoria,
         "ubicacion_id": equipo.ubicacion_id,
         "ubicacion": equipo.ubicacion.nombre if equipo.ubicacion else None,
         "estado": equipo.estado,
         "precio_promo_usd": redondear_usd(equipo.precio_promo_usd),
+        "marca_cpu": getattr(equipo, "marca_cpu", None),
+        "familia_cpu": getattr(equipo, "familia_cpu", None),
+        "generacion_cpu": getattr(equipo, "generacion_cpu", None),
+        "es_serie_h": bool(getattr(equipo, "es_serie_h", False)),
+        "ram_gb": getattr(equipo, "ram_gb", None),
+        "tipo_ram": getattr(equipo, "tipo_ram", "DDR4") or "DDR4",
+        "ssd_gb": getattr(equipo, "ssd_gb", None),
+        "pantalla_pulgadas": getattr(equipo, "pantalla_pulgadas", '14"') or '14"',
+        "es_tactil": bool(getattr(equipo, "es_tactil", False)),
+        "tiene_grafica_dedicada": bool(getattr(equipo, "tiene_grafica_dedicada", False)),
+        "precio_tabulador_usd": (
+            redondear_usd(equipo.precio_tabulador_usd)
+            if getattr(equipo, "precio_tabulador_usd", None) is not None
+            else None
+        ),
+        "precio_personalizado": bool(getattr(equipo, "precio_personalizado", False)),
+        "motivo_precio_personalizado": getattr(equipo, "motivo_precio_personalizado", None),
         "recibido_por": equipo.recibido_por.nombre if equipo.recibido_por else None,
         "verificado_por": equipo.verificado_por.nombre if equipo.verificado_por else None,
         "fecha_recepcion": equipo.fecha_recepcion.isoformat() if equipo.fecha_recepcion else None,
@@ -145,7 +166,16 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "consignante_nombre": getattr(equipo, "consignante_nombre", "") or "",
     }
     if incluir_costos:
-        costo_total = equipo.costo_compra_usd + equipo.costo_flete_usd + equipo.costo_taller_usd
+        cf = Decimal(getattr(equipo, "costo_final_usd", 0) or 0)
+        costo_total = (
+            cf
+            if cf > 0
+            else (
+                Decimal(equipo.costo_compra_usd or 0)
+                + Decimal(equipo.costo_flete_usd or 0)
+                + Decimal(equipo.costo_taller_usd or 0)
+            )
+        )
         datos["costo_compra_usd"] = redondear_usd(equipo.costo_compra_usd)
         datos["costo_flete_usd"] = redondear_usd(equipo.costo_flete_usd)
         datos["costo_taller_usd"] = redondear_usd(equipo.costo_taller_usd)
@@ -155,6 +185,23 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
             if getattr(equipo, "costo_acordado_usd", None) is not None
             else None
         )
+        precio_v = Decimal(equipo.precio_promo_usd or 0)
+        if costo_total > 0 and precio_v > 0:
+            margen_u = precio_v - costo_total
+            margen_p = float(((margen_u / precio_v) * Decimal("100")).quantize(Decimal("0.01")))
+            nivel = (
+                "BAJO_COSTO"
+                if precio_v <= costo_total
+                else ("MARGEN_BAJO" if bool(getattr(equipo, "alerta_margen_bajo", False)) else "OK")
+            )
+        else:
+            margen_u = Decimal("0")
+            margen_p = None
+            nivel = "OK"
+        datos["alerta_margen_bajo"] = bool(getattr(equipo, "alerta_margen_bajo", False))
+        datos["nivel_alerta_costo"] = nivel
+        datos["margen_usd"] = redondear_usd(margen_u)
+        datos["margen_pct"] = margen_p
     return datos
 
 

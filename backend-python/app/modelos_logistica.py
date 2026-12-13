@@ -208,7 +208,7 @@ class Equipo(Base):
     )
     marca: Mapped[str] = mapped_column(String(100), default="", nullable=False)
     modelo: Mapped[str] = mapped_column(String(160), default="", nullable=False)
-    procesador: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    procesador: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     configuracion: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     grado_estetico: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     proceso_inicial: Mapped[str] = mapped_column(String(30), default="", nullable=False)
@@ -224,6 +224,21 @@ class Equipo(Base):
     comision_preparacion_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_final_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     precio_promo_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    # Motor de Precios Automático (Tabulador 2026) + Excepciones + Alerta Pasiva
+    marca_cpu: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    familia_cpu: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    generacion_cpu: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    es_serie_h: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ram_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tipo_ram: Mapped[str] = mapped_column(String(15), default="DDR4", nullable=False)
+    ssd_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pantalla_pulgadas: Mapped[str] = mapped_column(String(20), default='14"', nullable=False)
+    es_tactil: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tiene_grafica_dedicada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    precio_tabulador_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    precio_personalizado: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    motivo_precio_personalizado: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alerta_margen_bajo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     es_consignacion: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     consignante_nombre: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     costo_acordado_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
@@ -234,7 +249,7 @@ class Equipo(Base):
     licencia_bios: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     gpu_video: Mapped[str] = mapped_column(String(180), default="", nullable=False)
     ram_detectada: Mapped[str] = mapped_column(String(180), default="", nullable=False)
-    disco_detectado: Mapped[str] = mapped_column(String(220), default="", nullable=False)
+    disco_detectado: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     bateria_salud_real: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     mac_address: Mapped[str] = mapped_column(String(80), default="", nullable=False)
     observaciones_tecnico: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -558,3 +573,37 @@ class ComponenteDanado(Base):
     equipo = relationship("Equipo")
     registrado_por = relationship("Usuario", foreign_keys=[registrado_por_id])
     actualizado_por = relationship("Usuario", foreign_keys=[actualizado_por_id])
+
+
+class TabuladorPrecioCPU(Base):
+    """Tabulador oficial 2026 de precios base por CPU (Intel y AMD Ryzen/Athlon, base 8GB RAM / 128GB SSD / 14")."""
+
+    __tablename__ = "tabulador_precios_cpu"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    marca_cpu: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    familia: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    generacion_serie: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    pantalla_base: Mapped[str] = mapped_column(String(20), default='14"', nullable=False)
+    equivalente_intel: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    ejemplos: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    precio_base_usd: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class TabuladorPrecioAdicional(Base):
+    """Reglas editables de adicionales del Tabulador 2026 (SSD, RAM, Pantalla, Serie H, Táctil, Gráfica y Umbral Margen)."""
+
+    __tablename__ = "tabulador_precios_adicionales"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    clave: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    etiqueta: Mapped[str] = mapped_column(String(140), default="", nullable=False)
+    categoria: Mapped[str] = mapped_column(String(40), default="GENERAL", nullable=False)
+    valor: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

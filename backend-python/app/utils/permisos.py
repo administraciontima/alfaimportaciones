@@ -471,6 +471,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     # Operaciones y Comercial (prefijos más específicos primero)
     ("/api/ventas/devoluciones", "garantias"),
     ("/api/devoluciones-garantias", "garantias"),
+    ("/api/garantias", ("garantias", "taller_servicio")),
     ("/api/devoluciones", "garantias"),
     ("/api/ventas/lider/cierre-diario", "cierre_diario_comercial"),
     ("/api/lider/cierre-diario", "cierre_diario_comercial"),
@@ -588,6 +589,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/admin/auditoria", "auditoria"),
     ("/api/admin/respaldo", "auditoria"),
     ("/api/admin/reset-apertura", "apertura_saldos"),
+    ("/api/tabulador-precios", ("inventario_equipos", "panel_direccion")),
     ("/api/respaldo", "auditoria"),
     ("/api/admin", "gastos"),
     ("/api/usuarios", "usuarios_permisos"),

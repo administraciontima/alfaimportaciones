@@ -165,6 +165,23 @@ export interface EquipoInventario {
   version_etiqueta?: number;
   etiqueta_impresa_en?: string | null;
   incluye_cargador?: boolean;
+  marca_cpu?: string | null;
+  familia_cpu?: string | null;
+  generacion_cpu?: string | null;
+  es_serie_h?: boolean;
+  ram_gb?: number | null;
+  tipo_ram?: string;
+  ssd_gb?: number | null;
+  pantalla_pulgadas?: string;
+  es_tactil?: boolean;
+  tiene_grafica_dedicada?: boolean;
+  precio_tabulador_usd?: number | null;
+  precio_personalizado?: boolean;
+  motivo_precio_personalizado?: string | null;
+  alerta_margen_bajo?: boolean;
+  nivel_alerta_costo?: "BAJO_COSTO" | "MARGEN_BAJO" | "OK";
+  margen_usd?: number;
+  margen_pct?: number | null;
 }
 
 export interface TrazabilidadEquipo {

@@ -238,6 +238,12 @@ export default function DisenoDashboard({
           icono: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
           visible: esAdmin,
         },
+        {
+          href: "/dashboard/tabulador-precios",
+          etiqueta: "Tabulador de Precios 2026",
+          icono: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
+          visible: usuario.rol === "DIRECCION",
+        },
       ],
     },
     {

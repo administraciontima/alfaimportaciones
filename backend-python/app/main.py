@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -529,6 +529,20 @@ def asegurar_columnas_compatibles() -> None:
             ("version_etiqueta", "INTEGER NOT NULL DEFAULT 1"),
             ("etiqueta_impresa_en", f"{tipo_ts_eq} NULL"),
             ("incluye_cargador", "BOOLEAN NOT NULL DEFAULT TRUE"),
+            ("marca_cpu", "VARCHAR(20) NULL"),
+            ("familia_cpu", "VARCHAR(30) NULL"),
+            ("generacion_cpu", "VARCHAR(40) NULL"),
+            ("es_serie_h", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("ram_gb", "INTEGER NULL"),
+            ("tipo_ram", "VARCHAR(15) NOT NULL DEFAULT 'DDR4'"),
+            ("ssd_gb", "INTEGER NULL"),
+            ("pantalla_pulgadas", "VARCHAR(20) NOT NULL DEFAULT '14\"'"),
+            ("es_tactil", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("tiene_grafica_dedicada", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("precio_tabulador_usd", "NUMERIC(12, 2) NULL"),
+            ("precio_personalizado", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("motivo_precio_personalizado", "TEXT NULL"),
+            ("alerta_margen_bajo", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ]
         for nombre_col, ddl_col in nuevas_eq_et:
             if nombre_col not in columnas_eq_et:
@@ -813,6 +827,38 @@ def obtener_version_sync() -> JSONResponse:
     )
 
 
+@app.get("/api/health", tags=["Sistema"])
+def verificar_health_diagnostico(diagnostico: bool = False) -> dict[str, object]:
+    salida: dict[str, object] = {
+        "estado": "activo",
+        "servicio": "Alfa Importaciones API",
+    }
+    if diagnostico:
+        from app.modelos_logistica import TabuladorPrecioCPU
+        from app.rutas.contabilidad import obtener_balance_general
+        from app.servicios.tabulador_precios import ejecutar_semilla_tabulador
+
+        bd = SesionLocal()
+        try:
+            ejecutar_semilla_tabulador(bd)
+            bal = obtener_balance_general(_usuario=None, bd=bd)
+            act = float((bal.get("activos") or {}).get("total_usd", 0) or 0)
+            pas = float((bal.get("pasivos") or {}).get("total_usd", 0) or 0)
+            pat = float((bal.get("patrimonio") or {}).get("total_usd", 0) or 0)
+            diff = round(abs(act - (pas + pat)), 2)
+            salida.update(
+                {
+                    "motor_bd": motor.dialect.name,
+                    "balance_cuadrado": diff <= 0.01,
+                    "diferencia_cuadre_usd": diff,
+                    "tabulador_cpu_filas": bd.query(TabuladorPrecioCPU).count(),
+                }
+            )
+        finally:
+            bd.close()
+    return salida
+
+
 app.include_router(autenticacion.enrutador)
 app.include_router(auth_creator.enrutador)
 app.include_router(recuperacion_clave.enrutador)
@@ -831,6 +877,7 @@ app.include_router(taller.enrutador)
 app.include_router(preparacion_masiva.enrutador)
 app.include_router(recepcion_tecnica.enrutador)
 app.include_router(garantias.enrutador)
+app.include_router(tabulador_precios.enrutador)
 app.include_router(ventas_vivo.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)

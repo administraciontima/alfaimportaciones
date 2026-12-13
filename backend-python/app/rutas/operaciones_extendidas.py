@@ -295,12 +295,22 @@ class FichaTecnicaEquipoEntrada(BaseModel):
     marca: str | None = Field(default=None, max_length=80)
     modelo: str | None = Field(default=None, max_length=150)
     confirmar_cambio_modelo: bool = False
-    procesador: str | None = Field(default=None, max_length=120)
-    ram: str | None = Field(default=None, max_length=80)
-    ram_detectada: str | None = Field(default=None, max_length=80)
-    almacenamiento: str | None = Field(default=None, max_length=80)
-    disco_detectado: str | None = Field(default=None, max_length=80)
+    procesador: str | None = Field(default=None, max_length=160)
+    ram: str | None = Field(default=None, max_length=160)
+    ram_detectada: str | None = Field(default=None, max_length=160)
+    almacenamiento: str | None = Field(default=None, max_length=255)
+    disco_detectado: str | None = Field(default=None, max_length=255)
     descripcion: str | None = Field(default=None, max_length=255)
+    marca_cpu: str | None = Field(default=None, max_length=20)
+    familia_cpu: str | None = Field(default=None, max_length=30)
+    generacion_cpu: str | None = Field(default=None, max_length=40)
+    es_serie_h: bool | None = None
+    ram_gb: int | None = Field(default=None, ge=2, le=256)
+    tipo_ram: str | None = Field(default=None, max_length=15)
+    ssd_gb: int | None = Field(default=None, ge=32, le=8192)
+    pantalla_pulgadas: str | None = Field(default=None, max_length=20)
+    es_tactil: bool | None = None
+    tiene_grafica_dedicada: bool | None = None
     trae_cargador: bool | None = None
     incluye_cargador: bool | None = None
     estado_actual: str | None = Field(default=None, max_length=40)
@@ -564,6 +574,46 @@ def actualizar_ficha_tecnica_equipo(
 
     if datos.especificaciones_verificadas is not None:
         equipo.especificaciones_verificadas = bool(datos.especificaciones_verificadas)
+
+    # Campos estructurados del Motor de Precios Tabulador 2026
+    toco_tabulador = False
+    if datos.marca_cpu is not None:
+        equipo.marca_cpu = datos.marca_cpu.strip().upper() or None
+        toco_tabulador = True
+    if datos.familia_cpu is not None:
+        equipo.familia_cpu = datos.familia_cpu.strip().upper() or None
+        toco_tabulador = True
+    if datos.generacion_cpu is not None:
+        equipo.generacion_cpu = datos.generacion_cpu.strip() or None
+        toco_tabulador = True
+    if datos.es_serie_h is not None:
+        equipo.es_serie_h = bool(datos.es_serie_h)
+        toco_tabulador = True
+    if datos.ram_gb is not None:
+        equipo.ram_gb = int(datos.ram_gb)
+        toco_tabulador = True
+    if datos.tipo_ram is not None:
+        equipo.tipo_ram = datos.tipo_ram.strip().upper() or "DDR4"
+        toco_tabulador = True
+    if datos.ssd_gb is not None:
+        equipo.ssd_gb = int(datos.ssd_gb)
+        toco_tabulador = True
+    if datos.pantalla_pulgadas is not None:
+        equipo.pantalla_pulgadas = datos.pantalla_pulgadas.strip() or '14"'
+        toco_tabulador = True
+    if datos.es_tactil is not None:
+        equipo.es_tactil = bool(datos.es_tactil)
+        toco_tabulador = True
+    if datos.tiene_grafica_dedicada is not None:
+        equipo.tiene_grafica_dedicada = bool(datos.tiene_grafica_dedicada)
+        toco_tabulador = True
+    if datos.procesador is not None:
+        toco_tabulador = True
+
+    if toco_tabulador and equipo.marca_cpu and equipo.familia_cpu:
+        from app.servicios.tabulador_precios import recalcular_precio_equipo_desde_tabulador
+
+        recalcular_precio_equipo_desde_tabulador(bd, equipo)
 
     if datos.estado_actual is not None:
         nuevo_estado = datos.estado_actual.strip().upper()

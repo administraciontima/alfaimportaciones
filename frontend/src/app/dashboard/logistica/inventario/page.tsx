@@ -7,7 +7,10 @@ import {
   Boxes,
   CheckCircle2,
   Clock,
+  Cpu,
+  DollarSign,
   FileSpreadsheet,
+  Lock,
   Pencil,
   Plus,
   Printer,
@@ -20,6 +23,8 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { puedeEditarModulo, usePermisos } from "@/lib/permisos";
 import { suscribirEscaner } from "@/lib/escanerBus";
 import BarraListaPrecios from "@/components/BarraListaPrecios";
+import ModalCompletarFichaTabulador from "@/components/ModalCompletarFichaTabulador";
+import ModalEditarPrecioEquipo from "@/components/ModalEditarPrecioEquipo";
 import PanelPreciosPorModelo from "@/components/PanelPreciosPorModelo";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
@@ -107,6 +112,8 @@ export default function PaginaInventario() {
   const [cambiandoEstado, setCambiandoEstado] = useState(false);
   const [exportandoExcel, setExportandoExcel] = useState(false);
   const [equipoEditar, setEquipoEditar] = useState<EquipoInventario | null>(null);
+  const [equipoPrecioEditar, setEquipoPrecioEditar] = useState<EquipoInventario | null>(null);
+  const [equipoFichaTabulador, setEquipoFichaTabulador] = useState<EquipoInventario | null>(null);
   const [editEqModelo, setEditEqModelo] = useState("");
   const [editEqConfig, setEditEqConfig] = useState("");
   const [editEqPromo, setEditEqPromo] = useState("");
@@ -720,7 +727,30 @@ export default function PaginaInventario() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-right font-bold text-emerald-700">
-                          {formatearUsd(eq.precio_promo_usd)}
+                          <div className="flex flex-col items-end gap-1">
+                            <span className="tabular-nums">{formatearUsd(eq.precio_promo_usd)}</span>
+                            <div className="flex flex-wrap justify-end gap-1">
+                              {eq.precio_personalizado && (
+                                <span
+                                  title={eq.motivo_precio_personalizado || "Precio manual con candado"}
+                                  className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 border border-slate-300 px-1.5 py-0.5 text-[10px] font-bold text-slate-700"
+                                >
+                                  <Lock className="w-2.5 h-2.5" />
+                                  Precio manual
+                                </span>
+                              )}
+                              {verCostos && eq.nivel_alerta_costo === "BAJO_COSTO" && (
+                                <span className="rounded-full bg-red-100 border border-red-200 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                                  Bajo costo
+                                </span>
+                              )}
+                              {verCostos && eq.nivel_alerta_costo === "MARGEN_BAJO" && (
+                                <span className="rounded-full bg-amber-100 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                  Margen bajo
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         {verCostos && (
                           <>
@@ -737,19 +767,40 @@ export default function PaginaInventario() {
                         )}
                         <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
                           {puedeEditarInventario && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEquipoFichaTabulador(eq)}
+                                title="Completar Ficha Técnica y calcular precio por Tabulador 2026"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-700 hover:text-white text-xs font-bold cursor-pointer"
+                              >
+                                <Cpu className="w-3 h-3" />
+                                Ficha
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEquipoEditar(eq);
+                                  setEditEqModelo(eq.modelo || "");
+                                  setEditEqConfig(eq.configuracion || "");
+                                  setEditEqPromo(String(eq.precio_promo_usd ?? 0));
+                                  setEditEqNota("");
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#003566]/30 bg-[#EDF3FA] text-[#003566] hover:bg-[#003566] hover:text-white text-xs font-bold cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Editar
+                              </button>
+                            </>
+                          )}
+                          {usuario?.rol === "DIRECCION" && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setEquipoEditar(eq);
-                                setEditEqModelo(eq.modelo || "");
-                                setEditEqConfig(eq.configuracion || "");
-                                setEditEqPromo(String(eq.precio_promo_usd ?? 0));
-                                setEditEqNota("");
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#003566]/30 bg-[#EDF3FA] text-[#003566] hover:bg-[#003566] hover:text-white text-xs font-bold cursor-pointer"
+                              onClick={() => setEquipoPrecioEditar(eq)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-700 hover:text-white text-xs font-bold cursor-pointer"
                             >
-                              <Pencil className="w-3 h-3" />
-                              Editar
+                              <DollarSign className="w-3 h-3" />
+                              Editar Precio
                             </button>
                           )}
                           <button
@@ -1418,6 +1469,24 @@ export default function PaginaInventario() {
           </div>
         </div>
       )}
+
+      <ModalEditarPrecioEquipo
+        equipo={equipoPrecioEditar}
+        alCerrar={() => setEquipoPrecioEditar(null)}
+        alGuardar={async () => {
+          setExito("Precio actualizado correctamente.");
+          await cargarTodo();
+        }}
+      />
+
+      <ModalCompletarFichaTabulador
+        equipo={equipoFichaTabulador}
+        alCerrar={() => setEquipoFichaTabulador(null)}
+        alGuardar={async () => {
+          setExito("Ficha técnica y precio del Tabulador 2026 actualizados.");
+          await cargarTodo();
+        }}
+      />
     </div>
   );
 }
