@@ -237,6 +237,7 @@ def consultar_tasas_automaticas(
         "tasa_bcv": tasa_bcv,
         "tasa_usdt": tasa_usdt,
         "fuente_tasa": "API_VIVO",
+        "bcv_directo": bcv_oficial is not None,
         "fecha_valor_bcv": fecha_valor_real or fecha_valor_esperada,
         "requiere_verificacion_bcv": requiere_verificacion,
     }
