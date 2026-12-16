@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,7 +10,30 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { URL_BASE_API, obtenerToken } from "@/servicios/api";
+import { URL_BASE_API, obtenerToken, solicitarApi } from "@/servicios/api";
+
+interface CompraPendientePrecarga {
+  compra_id: number;
+  tipo_registro: string;
+  orden_compra_ref: string;
+  proveedor: string;
+  descripcion: string;
+  unidades_esperadas: number;
+  unidades_recibidas: number;
+  unidades_pendientes: number;
+  costo_unitario_sugerido_usd: number;
+  guia_courier: string;
+  marca_sugerida: string;
+  modelo_sugerido: string;
+  tipo_origen: string;
+}
+
+interface TabSkuItem {
+  sku: string;
+  categoria: string;
+  nombre: string;
+  activo: boolean;
+}
 
 interface ErrorFila {
   hoja: string;
@@ -112,21 +135,79 @@ export default function ModalCargaMasivaRecepcion({
   const [simulacion, setSimulacion] = useState<SimulacionResp | null>(null);
   const [confirmado, setConfirmado] = useState<ConfirmacionResp | null>(null);
 
+  // Precarga automática por Compra / Lote en Tránsito
+  const [comprasPend, setComprasPend] = useState<CompraPendientePrecarga[]>([]);
+  const [skusTab, setSkusTab] = useState<TabSkuItem[]>([]);
+  const [ordenSel, setOrdenSel] = useState<string>("");
+  const [cantidadRecibir, setCantidadRecibir] = useState<string>("");
+  const [guiaCourier, setGuiaCourier] = useState<string>("");
+  const [fleteTotalUsd, setFleteTotalUsd] = useState<string>("0");
+  const [skuRamDef, setSkuRamDef] = useState<string>("");
+  const [skuDiscoDef, setSkuDiscoDef] = useState<string>("");
+  const [skuCargadorDef, setSkuCargadorDef] = useState<string>("");
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [rc, rt] = await Promise.all([
+          solicitarApi<{ items: CompraPendientePrecarga[] }>("/api/recepcion/masiva/compras-pendientes"),
+          solicitarApi<{ items: TabSkuItem[] }>("/api/subalmacenes/tabulador-componentes"),
+        ]);
+        setComprasPend(rc.items || []);
+        setSkusTab((rt.items || []).filter((x) => x.activo));
+      } catch {
+        // Opcional: si no hay compras pendientes, el modal funciona igual con plantilla libre
+      }
+    })();
+  }, []);
+
+  const seleccionarCompra = (refVal: string) => {
+    setOrdenSel(refVal);
+    const found = comprasPend.find((c) => c.orden_compra_ref === refVal);
+    if (found) {
+      setCantidadRecibir(String(found.unidades_pendientes));
+      setGuiaCourier(found.guia_courier || "");
+    } else {
+      setCantidadRecibir("");
+      setGuiaCourier("");
+    }
+  };
+
   const descargarPlantilla = async () => {
     setErrorGeneral(null);
     try {
       const token = obtenerToken();
-      const resp = await fetch(`${URL_BASE_API}/api/recepcion/masiva/plantilla`, {
+      const params = new URLSearchParams();
+      if (ordenSel) {
+        params.set("orden_compra_ref", ordenSel);
+        if (cantidadRecibir && Number(cantidadRecibir) > 0) {
+          params.set("cantidad_recibir", String(Number(cantidadRecibir)));
+        }
+        if (guiaCourier.trim()) params.set("guia_courier", guiaCourier.trim());
+        if (fleteTotalUsd && Number(fleteTotalUsd) > 0) {
+          params.set("flete_total_usd", String(Number(fleteTotalUsd)));
+        }
+      }
+      if (skuRamDef) params.set("sku_ram_default", skuRamDef);
+      if (skuDiscoDef) params.set("sku_disco_default", skuDiscoDef);
+      if (skuCargadorDef) params.set("sku_cargador_default", skuCargadorDef);
+
+      const qs = params.toString();
+      const urlApi = `${URL_BASE_API}/api/recepcion/masiva/plantilla${qs ? `?${qs}` : ""}`;
+      const resp = await fetch(urlApi, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!resp.ok) {
-        throw new Error(`No se pudo descargar la plantilla (${resp.status})`);
+        const txt = await resp.text();
+        throw new Error(txt || `No se pudo descargar la plantilla (${resp.status})`);
       }
       const blob = await resp.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "Plantilla_Recepcion_Masiva_Alfa.xlsx";
+      a.download = ordenSel
+        ? `Plantilla_Recepcion_${ordenSel}.xlsx`
+        : "Plantilla_Recepcion_Masiva_Alfa.xlsx";
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -262,39 +343,164 @@ export default function ModalCargaMasivaRecepcion({
           </div>
         )}
 
-        {/* Paso 1: Descargar plantilla y subir Excel */}
+        {/* Paso 1: Precarga opcional por Compra + Descargar plantilla y subir Excel */}
         {!confirmado && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-slate-700">1. Descargar Plantilla Actualizada</p>
-              <p className="text-[11px] text-slate-500">
-                Incluye las pestañas <b>Recepcion_Equipos</b>, <b>Componentes_Directos</b> y el <b>Catalogo_Tabulador</b> en vivo.
-              </p>
-              <button
-                type="button"
-                onClick={() => void descargarPlantilla()}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#003566] text-[#003566] hover:bg-[#EDF3FA] text-xs font-bold cursor-pointer"
-              >
-                <Download className="w-4 h-4" /> Descargar Plantilla Excel (.xlsx)
-              </button>
+          <div className="space-y-3">
+            {/* Bloque opcional: Precargar desde Compra / Lote en Tránsito */}
+            <div className="bg-[#EDF3FA]/60 border border-[#003566]/20 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-black text-[#003566]">
+                    Precargar desde Compra / Lote en Tránsito (Opcional)
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Genera automáticamente las N filas precargadas con flete prorrateado y SKUs estándar; solo escanea seriales y corrige excepciones.
+                  </p>
+                </div>
+                {ordenSel && (
+                  <button
+                    type="button"
+                    onClick={() => seleccionarCompra("")}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-700 underline cursor-pointer"
+                  >
+                    Limpiar precarga
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-xs">
+                <div className="md:col-span-2">
+                  <label className="block font-bold text-slate-700 mb-1">Compra / Lote Pendiente</label>
+                  <select
+                    value={ordenSel}
+                    onChange={(e) => seleccionarCompra(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="">— Plantilla libre (sin precarga) —</option>
+                    {comprasPend.map((c) => (
+                      <option key={`${c.tipo_registro}-${c.compra_id}`} value={c.orden_compra_ref}>
+                        {c.orden_compra_ref} · {c.proveedor || c.descripcion} ({c.unidades_pendientes} pend.)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Cantidad que llegó</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={2000}
+                    disabled={!ordenSel}
+                    value={cantidadRecibir}
+                    onChange={(e) => setCantidadRecibir(e.target.value)}
+                    placeholder="Ej. 40"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Flete Total (USD)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    disabled={!ordenSel}
+                    value={fleteTotalUsd}
+                    onChange={(e) => setFleteTotalUsd(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Guía Courier</label>
+                  <input
+                    type="text"
+                    disabled={!ordenSel}
+                    value={guiaCourier}
+                    onChange={(e) => setGuiaCourier(e.target.value)}
+                    placeholder="Ej. ZOOM-88412"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">RAM estándar (opcional)</label>
+                  <select
+                    value={skuRamDef}
+                    onChange={(e) => setSkuRamDef(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="">Ninguna</option>
+                    {skusTab.filter((s) => s.categoria === "RAM").map((s) => (
+                      <option key={s.sku} value={s.sku}>{s.sku}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Disco estándar (opcional)</label>
+                  <select
+                    value={skuDiscoDef}
+                    onChange={(e) => setSkuDiscoDef(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="">Ninguno</option>
+                    {skusTab.filter((s) => s.categoria === "DISCO").map((s) => (
+                      <option key={s.sku} value={s.sku}>{s.sku}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Cargador estándar (opcional)</label>
+                  <select
+                    value={skuCargadorDef}
+                    onChange={(e) => setSkuCargadorDef(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="">Ninguno</option>
+                    {skusTab.filter((s) => s.categoria === "CARGADOR").map((s) => (
+                      <option key={s.sku} value={s.sku}>{s.sku}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-slate-700">2. Subir Excel para Auditoría (Dry-Run)</p>
-              <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-300 bg-white hover:border-[#003566] cursor-pointer text-xs font-semibold text-slate-700">
-                <Upload className="w-4 h-4 text-[#003566]" />
-                <span>{archivo ? archivo.name : "Seleccionar archivo .xlsx"}</span>
-                <input
-                  type="file"
-                  accept=".xlsx"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0] || null;
-                    setArchivo(f);
-                    if (f) void ejecutarSimulacion(f);
-                  }}
-                />
-              </label>
-              {cargando && <p className="text-xs text-[#003566] font-semibold">Auditando archivo fila por fila...</p>}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-slate-700">1. Descargar Plantilla Excel</p>
+                <p className="text-[11px] text-slate-500">
+                  {ordenSel
+                    ? `Descargará ${cantidadRecibir || "las"} fila(s) precargadas de ${ordenSel} con fórmulas, listas desplegables y flete prorrateado.`
+                    : "Incluye Recepcion_Equipos, Componentes_Directos y el Catalogo_Tabulador (27 SKUs) en vivo."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void descargarPlantilla()}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  {ordenSel ? "Descargar Excel Precargado" : "Descargar Plantilla Excel (.xlsx)"}
+                </button>
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-slate-700">2. Subir Excel para Auditoría (Dry-Run)</p>
+                <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-300 bg-white hover:border-[#003566] cursor-pointer text-xs font-semibold text-slate-700">
+                  <Upload className="w-4 h-4 text-[#003566]" />
+                  <span>{archivo ? archivo.name : "Seleccionar archivo .xlsx"}</span>
+                  <input
+                    type="file"
+                    accept=".xlsx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setArchivo(f);
+                      if (f) void ejecutarSimulacion(f);
+                    }}
+                  />
+                </label>
+                {cargando && <p className="text-xs text-[#003566] font-semibold">Auditando archivo fila por fila...</p>}
+              </div>
             </div>
           </div>
         )}

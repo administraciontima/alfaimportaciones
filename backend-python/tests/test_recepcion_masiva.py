@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 import io
 import uuid
@@ -9,7 +10,7 @@ from openpyxl import Workbook, load_workbook
 
 from app.base_datos import SesionLocal
 from app.main import app
-from app.modelos_logistica import Equipo
+from app.modelos_logistica import CompraInternacionalLote, Equipo
 
 
 def _login_admin(client: TestClient) -> dict[str, str]:
@@ -228,3 +229,110 @@ def test_recepcion_masiva_dry_run_atomica_provisional_y_regularizacion() -> None
             assert bd.query(Equipo).filter(Equipo.serial == sn_unico_no_guardado).first() is None
         finally:
             bd.close()
+
+
+def test_precarga_compra_100_unidades_con_flete_y_confirmacion() -> None:
+    suf = uuid.uuid4().hex[:6].upper()
+    lote_code = f"LOTE100-{suf}"
+    with TestClient(app) as client:
+        headers = _login_admin(client)
+
+        # 1. Crear lote en tránsito de 100 unidades ($90 c/u = $9,000.00)
+        bd = SesionLocal()
+        try:
+            lote = CompraInternacionalLote(
+                codigo=lote_code,
+                proveedor_nombre="Proveedor eBay Bulk",
+                referencia=f"GUIA-{suf}",
+                descripcion_previa="Lenovo ThinkPad T495",
+                cantidad_equipos_esperados=100,
+                cantidad_equipos_recibidos=0,
+                monto_compra_usd=Decimal("9000.00"),
+                subtotal_miami_usd=Decimal("9000.00"),
+                estado="EN_TRANSITO",
+                fecha_compra=date.today(),
+            )
+            bd.add(lote)
+            bd.commit()
+        finally:
+            bd.close()
+
+        # Verificar que aparece en /api/recepcion/masiva/compras-pendientes
+        r_list = client.get("/api/recepcion/masiva/compras-pendientes", headers=headers)
+        assert r_list.status_code == 200, r_list.text
+        codigos_pend = {x["orden_compra_ref"] for x in r_list.json()["items"]}
+        assert lote_code in codigos_pend
+
+        # 2. Descargar Excel precargado para las 100 unidades con flete_total_usd = 733.33
+        r_tpl = client.get(
+            "/api/recepcion/masiva/plantilla",
+            headers=headers,
+            params={
+                "orden_compra_ref": lote_code,
+                "guia_courier": f"ZOOM-{suf}",
+                "flete_total_usd": "733.33",
+                "sku_ram_default": "RAM-DDR4-8G",
+                "sku_disco_default": "SSD-256-ALL",
+                "sku_cargador_default": "CHG-LTC",
+            },
+        )
+        assert r_tpl.status_code == 200, r_tpl.text
+
+        wb = load_workbook(io.BytesIO(r_tpl.content), data_only=False)
+        ws = wb["Recepcion_Equipos"]
+        # Fila 4 = encabezados, filas 5..104 = 100 filas precargadas
+        assert ws.max_row == 104
+        assert str(ws["B5"].value).startswith("=IF(")
+        assert str(ws["L5"].value).startswith("=ROUND(J5+K5,2)")
+        assert str(ws["Q5"].value).startswith("=ROUND(MIN(")
+        assert str(ws["R5"].value).startswith("=ROUND(L5-Q5,2)")
+        assert len(ws.data_validations.dataValidation) >= 4
+
+        # Verificar prorrateo exacto del flete (suma exacta == 733.33)
+        suma_flete = sum(Decimal(str(ws.cell(row=r, column=11).value)) for r in range(5, 105))
+        assert suma_flete == Decimal("733.33"), f"Prorrateo flete inexacto: {suma_flete}"
+
+        # 3. Escanear 95 seriales reales y dejar 5 vacíos con NO ENCIENDE -> INCIDENCIAS
+        for idx, r in enumerate(range(5, 105), start=1):
+            if idx <= 95:
+                ws.cell(row=r, column=1, value=f"PRE100-{suf}-{idx:03d}")
+            else:
+                ws.cell(row=r, column=1, value="")
+                ws.cell(row=r, column=9, value="NO")
+                ws.cell(row=r, column=19, value="")
+
+        buf_mod = io.BytesIO()
+        wb.save(buf_mod)
+        mod_bytes = buf_mod.getvalue()
+
+        # 4. Dry-Run
+        r_sim = client.post(
+            "/api/recepcion/masiva/simular",
+            headers=headers,
+            files={"archivo": ("precargado_100.xlsx", mod_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert r_sim.status_code == 200, r_sim.text
+        sim = r_sim.json()
+        assert sim["valido"] is True, sim["errores"]
+        assert sim["resumen"]["total_equipos"] == 100
+        assert sim["resumen"]["equipos_serial_real"] == 95
+        assert sim["resumen"]["equipos_serial_provisional"] == 5
+        assert sim["resumen"]["equipos_por_destino"]["PREPARACION"] == 95
+        assert sim["resumen"]["equipos_por_destino"]["INCIDENCIAS"] == 5
+        # 9000.00 + 733.33 = 9733.33
+        assert abs(sim["resumen"]["costo_inicial_total_usd"] - 9733.33) < 0.01
+        assert sim["resumen"]["cuadrado"] is True
+        assert sim["resumen"]["diferencia_cuadre_usd"] == 0.0
+
+        # 5. Confirmación atómica y Balance cuadrado $0.00
+        r_conf = client.post(
+            "/api/recepcion/masiva/confirmar",
+            headers=headers,
+            files={"archivo": ("precargado_100.xlsx", mod_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert r_conf.status_code == 201, r_conf.text
+        conf = r_conf.json()
+        assert len(conf["equipos_creados"]) == 100
+        assert len(conf["equipos_provisionales"]) == 5
+
+        _verificar_balance_cuadrado(client, headers)

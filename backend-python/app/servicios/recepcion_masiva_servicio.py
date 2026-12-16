@@ -12,13 +12,17 @@ from fastapi import HTTPException
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
 from sqlalchemy.orm import Session
 
 from app.configuracion import configuracion
 from app.modelos import Usuario
 from app.modelos_admin import AuditLog
 from app.modelos_logistica import (
+    Compra,
+    CompraInternacionalLote,
     Equipo,
+    EstadoCompra,
     EstadoEquipo,
     SubAlmacenGuaparo,
     TabuladorComponente,
@@ -168,8 +172,225 @@ def _siguiente_secuencia_prefijo(bd: Session, prefijo: str, columna) -> int:
     return max_n + 1
 
 
-def generar_plantilla_recepcion_masiva_xlsx(bd: Session) -> bytes:
-    """Genera Plantilla_Recepcion_Masiva_Alfa.xlsx con 3 pestañas cargadas en vivo."""
+def _prorratear_flete(flete_total_usd: Decimal, cantidad: int) -> list[Decimal]:
+    """Prorratea flete_total_usd entre cantidad filas, ajustando el último centavo en la última fila."""
+    if cantidad <= 0:
+        return []
+    total = _q2(flete_total_usd)
+    if total <= Decimal("0.00"):
+        return [Decimal("0.00")] * cantidad
+    unitario = _q2(total / Decimal(cantidad))
+    valores = [unitario] * cantidad
+    diferencia = _q2(total - (unitario * Decimal(cantidad)))
+    valores[-1] = _q2(valores[-1] + diferencia)
+    return valores
+
+
+def _inferir_marca_modelo(texto: str) -> tuple[str, str]:
+    limpio = (texto or "").strip()
+    if not limpio:
+        return ("", "Equipo Lote")
+    partes = limpio.split(" ", 1)
+    if len(partes) == 2:
+        return (partes[0][:100], partes[1][:160])
+    return ("", limpio[:160])
+
+
+def listar_compras_pendientes_precarga(bd: Session) -> list[dict[str, Any]]:
+    """Lista compras y lotes internacionales pendientes para precargar la plantilla de recepción masiva."""
+    resultado: list[dict[str, Any]] = []
+
+    # 1) Lotes internacionales en tránsito / parciales
+    lotes = (
+        bd.query(CompraInternacionalLote)
+        .filter(CompraInternacionalLote.estado.in_(["EN_TRANSITO", "PARCIAL", "PENDIENTE"]))
+        .order_by(CompraInternacionalLote.id.desc())
+        .limit(50)
+        .all()
+    )
+    for l in lotes:
+        pend = max(1, int(l.cantidad_equipos_esperados or 1) - int(l.cantidad_equipos_recibidos or 0))
+        base_tot = _q2(l.subtotal_miami_usd if _q2(l.subtotal_miami_usd) > 0 else l.monto_compra_usd)
+        costo_u = _q2(base_tot / Decimal(max(1, int(l.cantidad_equipos_esperados or 1)))) if base_tot > 0 else Decimal("0.00")
+        marca, modelo = _inferir_marca_modelo(l.descripcion_previa or l.referencia or l.proveedor_nombre)
+        resultado.append({
+            "compra_id": l.id,
+            "tipo_registro": "LOTE_INTERNACIONAL",
+            "orden_compra_ref": l.codigo,
+            "proveedor": l.proveedor_nombre,
+            "descripcion": l.descripcion_previa or l.referencia or l.codigo,
+            "unidades_esperadas": int(l.cantidad_equipos_esperados or 1),
+            "unidades_recibidas": int(l.cantidad_equipos_recibidos or 0),
+            "unidades_pendientes": pend,
+            "costo_unitario_sugerido_usd": float(costo_u),
+            "guia_courier": l.referencia or "",
+            "marca_sugerida": marca,
+            "modelo_sugerido": modelo,
+            "tipo_origen": "TRANSITO",
+        })
+
+    # 2) Compras estándar pendientes / parciales / en tránsito
+    compras = (
+        bd.query(Compra)
+        .filter(Compra.estado.notin_([EstadoCompra.RECIBIDA.value, "ANULADA", "CANCELADA"]))
+        .order_by(Compra.id.desc())
+        .limit(50)
+        .all()
+    )
+    for c in compras:
+        eqs = list(c.equipos or [])
+        total_eq = len(eqs)
+        pend_eq = sum(1 for e in eqs if e.estado == EstadoEquipo.EN_TRANSITO.value)
+        pend = pend_eq if pend_eq > 0 else max(1, total_eq)
+        if total_eq > 0 and _q2(c.monto_mercancia_usd) > 0:
+            costo_u = _q2(_q2(c.monto_mercancia_usd) / Decimal(total_eq))
+        elif eqs and _q2(eqs[0].costo_compra_usd) > 0:
+            costo_u = _q2(eqs[0].costo_compra_usd)
+        else:
+            costo_u = _q2(c.monto_mercancia_usd)
+        marca = eqs[0].marca if eqs and eqs[0].marca else ""
+        modelo = eqs[0].modelo if eqs and eqs[0].modelo else (c.nota[:100] if c.nota else c.numero_compra)
+        resultado.append({
+            "compra_id": c.id,
+            "tipo_registro": "COMPRA",
+            "orden_compra_ref": c.numero_compra,
+            "proveedor": c.proveedor_nombre or (c.proveedor.nombre if c.proveedor else ""),
+            "descripcion": c.factura_orden or c.nota or c.numero_compra,
+            "unidades_esperadas": max(1, total_eq),
+            "unidades_recibidas": max(0, total_eq - pend_eq),
+            "unidades_pendientes": pend,
+            "costo_unitario_sugerido_usd": float(costo_u),
+            "guia_courier": c.tracking_guia or "",
+            "marca_sugerida": marca,
+            "modelo_sugerido": modelo,
+            "tipo_origen": "TRANSITO" if (c.origen or "").upper() in {"IMPORTACION", "EBAY", "TRANSITO"} else "COMPRA_NUEVA",
+        })
+
+    return resultado
+
+
+def _resolver_precarga_compra(
+    bd: Session,
+    *,
+    compra_id: int | None = None,
+    orden_compra_ref: str | None = None,
+) -> dict[str, Any]:
+    ref_limpia = (orden_compra_ref or "").strip()
+
+    # 1) Buscar primero en CompraInternacionalLote si coincide por código/ref o id
+    lote: CompraInternacionalLote | None = None
+    if ref_limpia:
+        lote = (
+            bd.query(CompraInternacionalLote)
+            .filter(
+                (CompraInternacionalLote.codigo == ref_limpia)
+                | (CompraInternacionalLote.referencia == ref_limpia)
+            )
+            .first()
+        )
+    if lote is None and compra_id is not None:
+        # Verificar si existe en Compra primero; si no, en CompraInternacionalLote
+        compra_by_id = bd.query(Compra).filter(Compra.id == compra_id).first()
+        if compra_by_id is None:
+            lote = bd.query(CompraInternacionalLote).filter(CompraInternacionalLote.id == compra_id).first()
+        else:
+            eqs = list(compra_by_id.equipos or [])
+            total_eq = len(eqs)
+            pend_eq = sum(1 for e in eqs if e.estado == EstadoEquipo.EN_TRANSITO.value)
+            pend = pend_eq if pend_eq > 0 else max(1, total_eq)
+            if total_eq > 0 and _q2(compra_by_id.monto_mercancia_usd) > 0:
+                costo_u = _q2(_q2(compra_by_id.monto_mercancia_usd) / Decimal(total_eq))
+            elif eqs and _q2(eqs[0].costo_compra_usd) > 0:
+                costo_u = _q2(eqs[0].costo_compra_usd)
+            else:
+                costo_u = _q2(compra_by_id.monto_mercancia_usd)
+            marca = eqs[0].marca if eqs and eqs[0].marca else ""
+            modelo = eqs[0].modelo if eqs and eqs[0].modelo else (compra_by_id.nota[:100] if compra_by_id.nota else compra_by_id.numero_compra)
+            cpu = eqs[0].procesador if eqs and eqs[0].procesador else ""
+            return {
+                "orden_compra_ref": compra_by_id.numero_compra,
+                "guia_courier": compra_by_id.tracking_guia or "",
+                "tipo_origen": "TRANSITO" if (compra_by_id.origen or "").upper() in {"IMPORTACION", "EBAY", "TRANSITO"} else "COMPRA_NUEVA",
+                "marca": marca,
+                "modelo": modelo,
+                "cpu": cpu,
+                "costo_equipo_usd": costo_u,
+                "unidades_pendientes": pend,
+            }
+
+    if lote is not None:
+        pend = max(1, int(lote.cantidad_equipos_esperados or 1) - int(lote.cantidad_equipos_recibidos or 0))
+        base_tot = _q2(lote.subtotal_miami_usd if _q2(lote.subtotal_miami_usd) > 0 else lote.monto_compra_usd)
+        costo_u = _q2(base_tot / Decimal(max(1, int(lote.cantidad_equipos_esperados or 1)))) if base_tot > 0 else Decimal("0.00")
+        marca, modelo = _inferir_marca_modelo(lote.descripcion_previa or lote.referencia or lote.proveedor_nombre)
+        return {
+            "orden_compra_ref": lote.codigo,
+            "guia_courier": lote.referencia or "",
+            "tipo_origen": "TRANSITO",
+            "marca": marca,
+            "modelo": modelo,
+            "cpu": "",
+            "costo_equipo_usd": costo_u,
+            "unidades_pendientes": pend,
+        }
+
+    # 2) Buscar en Compra por numero_compra / factura_orden
+    if ref_limpia:
+        compra = (
+            bd.query(Compra)
+            .filter((Compra.numero_compra == ref_limpia) | (Compra.factura_orden == ref_limpia))
+            .first()
+        )
+        if compra is not None:
+            eqs = list(compra.equipos or [])
+            total_eq = len(eqs)
+            pend_eq = sum(1 for e in eqs if e.estado == EstadoEquipo.EN_TRANSITO.value)
+            pend = pend_eq if pend_eq > 0 else max(1, total_eq)
+            if total_eq > 0 and _q2(compra.monto_mercancia_usd) > 0:
+                costo_u = _q2(_q2(compra.monto_mercancia_usd) / Decimal(total_eq))
+            elif eqs and _q2(eqs[0].costo_compra_usd) > 0:
+                costo_u = _q2(eqs[0].costo_compra_usd)
+            else:
+                costo_u = _q2(compra.monto_mercancia_usd)
+            marca = eqs[0].marca if eqs and eqs[0].marca else ""
+            modelo = eqs[0].modelo if eqs and eqs[0].modelo else (compra.nota[:100] if compra.nota else compra.numero_compra)
+            cpu = eqs[0].procesador if eqs and eqs[0].procesador else ""
+            return {
+                "orden_compra_ref": compra.numero_compra,
+                "guia_courier": compra.tracking_guia or "",
+                "tipo_origen": "TRANSITO" if (compra.origen or "").upper() in {"IMPORTACION", "EBAY", "TRANSITO"} else "COMPRA_NUEVA",
+                "marca": marca,
+                "modelo": modelo,
+                "cpu": cpu,
+                "costo_equipo_usd": costo_u,
+                "unidades_pendientes": pend,
+            }
+
+    raise HTTPException(
+        status_code=404,
+        detail=f"No se encontró ninguna compra o lote en tránsito para compra_id={compra_id} / orden_compra_ref='{ref_limpia}'.",
+    )
+
+
+def generar_plantilla_recepcion_masiva_xlsx(
+    bd: Session,
+    *,
+    compra_id: int | None = None,
+    orden_compra_ref: str | None = None,
+    cantidad_recibir: int | None = None,
+    guia_courier: str | None = None,
+    flete_total_usd: Decimal | None = None,
+    sku_ram_default: str | None = None,
+    sku_disco_default: str | None = None,
+    sku_cargador_default: str | None = None,
+) -> bytes:
+    """
+    Genera Plantilla_Recepcion_Masiva_Alfa.xlsx con:
+    - Barra superior de auditoría en vivo (fórmulas Excel)
+    - Fórmulas automáticas (estado_serial, costo_inicial, extraido_70pct, costo_base)
+    - Listas desplegables de los 27 SKUs del Tabulador
+    - Precarga automática de N filas cuando se indica compra_id / orden_compra_ref
+    """
     ejecutar_semilla_subalmacenes(bd)
     tope_pct = obtener_tope_despiece_pct(bd)
     skus = (
@@ -178,13 +399,36 @@ def generar_plantilla_recepcion_masiva_xlsx(bd: Session) -> bytes:
         .order_by(TabuladorComponente.categoria.asc(), TabuladorComponente.sku.asc())
         .all()
     )
+    skus_validos_set = {s.sku.upper() for s in skus}
+
+    # Validar SKUs por defecto si fueron enviados
+    ram_def = (sku_ram_default or "").strip().upper()
+    disco_def = (sku_disco_default or "").strip().upper()
+    chg_def = (sku_cargador_default or "").strip().upper()
+    for nombre_campo, val_sku in (
+        ("sku_ram_default", ram_def),
+        ("sku_disco_default", disco_def),
+        ("sku_cargador_default", chg_def),
+    ):
+        if val_sku and val_sku not in skus_validos_set:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{nombre_campo}='{val_sku}' no existe o está inactivo en el Tabulador de Componentes.",
+            )
+
+    precarga: dict[str, Any] | None = None
+    if compra_id is not None or (orden_compra_ref and orden_compra_ref.strip()):
+        precarga = _resolver_precarga_compra(
+            bd, compra_id=compra_id, orden_compra_ref=orden_compra_ref
+        )
 
     wb = Workbook()
     azul_alfa = PatternFill("solid", fgColor="0B2A59")
     azul_claro = PatternFill("solid", fgColor="EAF2FB")
     gris_suave = PatternFill("solid", fgColor="F8FAFC")
     verde_suave = PatternFill("solid", fgColor="ECFDF5")
-    fuente_hdr = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    amarillo_suave = PatternFill("solid", fgColor="FEF9C3")
+    fuente_hdr = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
     fuente_sub = Font(name="Calibri", size=10, bold=True, color="0B2A59")
     fuente_norm = Font(name="Calibri", size=10, color="1E293B")
     borde = Border(
@@ -194,120 +438,21 @@ def generar_plantilla_recepcion_masiva_xlsx(bd: Session) -> bytes:
         bottom=Side(style="thin", color="CBD5E1"),
     )
 
-    # 1) Pestaña Recepcion_Equipos
+    # 3) Crear primero Catalogo_Tabulador para conocer el rango exacto de SKUs
     ws_eq = wb.active
     ws_eq.title = "Recepcion_Equipos"
-    headers_eq = [
-        "serial",
-        "marca",
-        "modelo",
-        "costo_inicial_usd",
-        "tipo_origen",
-        "destino_sub_almacen",
-        "enciende",
-        "ram_extraida_sku",
-        "disco_extraido_sku",
-        "cargador_extraido_sku",
-        "otros_skus_extraidos",
-        "origen_referencia",
-        "observaciones",
-    ]
-    ws_eq.append(headers_eq)
-    for col_idx in range(1, len(headers_eq) + 1):
-        c = ws_eq.cell(row=1, column=col_idx)
-        c.fill = azul_alfa
-        c.font = fuente_hdr
-        c.alignment = Alignment(horizontal="center", vertical="center")
-        c.border = borde
-
-    # 2 filas de ejemplo instructivas (fáciles de reemplazar o borrar)
-    ejemplos_eq = [
-        [
-            "EJEMPLO-SN-001",
-            "Lenovo",
-            "ThinkPad T495",
-            100.00,
-            "TRANSITO",
-            "PREPARACION",
-            "SI",
-            "RAM-DDR4-8G",
-            "SSD-256-ALL",
-            "CHG-LTC",
-            "",
-            "LOTE-EBAY-01",
-            "Ejemplo: borrar o reemplazar antes de subir",
-        ],
-        [
-            "",
-            "Dell",
-            "Latitude 5420",
-            95.00,
-            "COMPRA_HISTORICA",
-            "",
-            "NO",
-            "RAM-DDR4-8G",
-            "",
-            "",
-            "",
-            "APERTURA-DEP",
-            "Sin serial y no enciende -> genera PROV-... y sugiere INCIDENCIAS",
-        ],
-    ]
-    for fila in ejemplos_eq:
-        ws_eq.append(fila)
-        r = ws_eq.max_row
-        for col_idx in range(1, len(headers_eq) + 1):
-            c = ws_eq.cell(row=r, column=col_idx)
-            c.fill = gris_suave
-            c.font = fuente_norm
-            c.border = borde
-            if col_idx == 4:
-                c.number_format = "#,##0.00"
-
-    ws_eq.freeze_panes = "A2"
-    anchos_eq = [20, 14, 24, 18, 20, 22, 12, 18, 18, 20, 22, 18, 38]
-    for i, w in enumerate(anchos_eq, start=1):
-        ws_eq.column_dimensions[get_column_letter(i)].width = w
-
-    # 2) Pestaña Componentes_Directos
     ws_comp = wb.create_sheet("Componentes_Directos")
-    headers_comp = [
-        "sku",
-        "cantidad",
-        "costo_unitario_usd",
-        "tipo_origen",
-        "origen_referencia",
-        "observaciones",
-    ]
-    ws_comp.append(headers_comp)
-    for col_idx in range(1, len(headers_comp) + 1):
-        c = ws_comp.cell(row=1, column=col_idx)
-        c.fill = azul_alfa
-        c.font = fuente_hdr
-        c.alignment = Alignment(horizontal="center", vertical="center")
-        c.border = borde
-
-    ws_comp.append(["RAM-DDR4-8G", 5, 24.30, "TRANSITO", "CAJA-COMP-01", "Ejemplo de compra directa de RAM"])
-    for col_idx in range(1, len(headers_comp) + 1):
-        c = ws_comp.cell(row=2, column=col_idx)
-        c.fill = gris_suave
-        c.font = fuente_norm
-        c.border = borde
-        if col_idx == 3:
-            c.number_format = "#,##0.00"
-
-    ws_comp.freeze_panes = "A2"
-    anchos_comp = [20, 12, 20, 20, 20, 38]
-    for i, w in enumerate(anchos_comp, start=1):
-        ws_comp.column_dimensions[get_column_letter(i)].width = w
-
-    # 3) Pestaña Catalogo_Tabulador (en vivo desde BD)
     ws_tab = wb.create_sheet("Catalogo_Tabulador")
+
     ws_tab["A1"] = "TABULADOR DE COSTEO DE COMPONENTES — ALFA IMPORTACIONES (ALM-01)"
     ws_tab["A1"].font = Font(name="Calibri", size=12, bold=True, color="0B2A59")
-    ws_tab["A2"] = f"Tope Máximo de Despiece Activo: {float(tope_pct * Decimal('100')):.1f}% del costo inicial del equipo"
+    ws_tab["A2"] = "Tope Máximo de Despiece Activo:"
     ws_tab["A2"].font = fuente_sub
     ws_tab["A2"].fill = verde_suave
+    ws_tab["B2"] = float(tope_pct)
+    ws_tab["B2"].number_format = "0.0%"
+    ws_tab["B2"].font = fuente_sub
+    ws_tab["B2"].fill = verde_suave
     ws_tab["A3"] = "Valores válidos tipo_origen: TRANSITO | COMPRA_HISTORICA | COMPRA_NUEVA — destino_sub_almacen: PREPARACION | INCIDENCIAS | CEMENTERIO"
     ws_tab["A3"].font = fuente_norm
     ws_tab["A3"].fill = azul_claro
@@ -332,10 +477,242 @@ def generar_plantilla_recepcion_masiva_xlsx(bd: Session) -> bytes:
             if col_idx == 5:
                 c.number_format = "#,##0.00"
 
+    last_tab_row = max(6, ws_tab.max_row)
     ws_tab.freeze_panes = "A6"
     anchos_tab = [18, 15, 42, 22, 14]
     for i, w in enumerate(anchos_tab, start=1):
         ws_tab.column_dimensions[get_column_letter(i)].width = w
+
+    # 1) Pestaña Recepcion_Equipos con barra superior de auditoría (filas 1-2) y encabezados en fila 4
+    headers_eq = [
+        "serial",
+        "estado_serial",
+        "orden_compra_ref",
+        "guia_courier",
+        "tipo_origen",
+        "marca",
+        "modelo",
+        "cpu",
+        "enciende",
+        "costo_equipo_usd",
+        "flete_unitario_usd",
+        "costo_inicial_usd",
+        "ram_extraida_sku",
+        "disco_extraido_sku",
+        "cargador_extraido_sku",
+        "otros_skus_extraidos",
+        "extraido_70pct_usd",
+        "costo_base_usd",
+        "destino_sub_almacen",
+        "observaciones",
+    ]
+
+    if precarga is not None:
+        n_filas = int(cantidad_recibir) if (cantidad_recibir and cantidad_recibir > 0) else int(precarga["unidades_pendientes"])
+        fletes = _prorratear_flete(_q2(flete_total_usd or 0), n_filas)
+        guia_final = (guia_courier if guia_courier is not None else precarga["guia_courier"]) or ""
+        filas_datos: list[dict[str, Any]] = []
+        for idx_f in range(n_filas):
+            filas_datos.append({
+                "serial": "",
+                "orden_compra_ref": precarga["orden_compra_ref"],
+                "guia_courier": guia_final,
+                "tipo_origen": precarga["tipo_origen"],
+                "marca": precarga["marca"],
+                "modelo": precarga["modelo"],
+                "cpu": precarga["cpu"],
+                "enciende": "SI",
+                "costo_equipo_usd": float(_q2(precarga["costo_equipo_usd"])),
+                "flete_unitario_usd": float(fletes[idx_f]),
+                "ram_extraida_sku": ram_def,
+                "disco_extraido_sku": disco_def,
+                "cargador_extraido_sku": chg_def,
+                "otros_skus_extraidos": "",
+                "destino_sub_almacen": SubAlmacenGuaparo.PREPARACION.value,
+                "observaciones": "",
+            })
+        titulo_barra = f"RECEPCIÓN MASIVA PRECARGADA — ORDEN {precarga['orden_compra_ref']} ({n_filas} unidades · Flete total ${float(_q2(flete_total_usd or 0)):.2f})"
+    else:
+        filas_datos = [
+            {
+                "serial": "EJEMPLO-SN-001",
+                "orden_compra_ref": "LOTE-EBAY-01",
+                "guia_courier": "GUIA-001",
+                "tipo_origen": "TRANSITO",
+                "marca": "Lenovo",
+                "modelo": "ThinkPad T495",
+                "cpu": "Ryzen 5 3500U",
+                "enciende": "SI",
+                "costo_equipo_usd": 92.00,
+                "flete_unitario_usd": 8.00,
+                "ram_extraida_sku": ram_def or "RAM-DDR4-8G",
+                "disco_extraido_sku": disco_def or "SSD-256-ALL",
+                "cargador_extraido_sku": chg_def or "CHG-LTC",
+                "otros_skus_extraidos": "",
+                "destino_sub_almacen": "PREPARACION",
+                "observaciones": "Ejemplo: reemplazar o borrar antes de subir",
+            },
+            {
+                "serial": "",
+                "orden_compra_ref": "APERTURA-DEP",
+                "guia_courier": "",
+                "tipo_origen": "COMPRA_HISTORICA",
+                "marca": "Dell",
+                "modelo": "Latitude 5420",
+                "cpu": "Core i5 11va",
+                "enciende": "NO",
+                "costo_equipo_usd": 95.00,
+                "flete_unitario_usd": 0.00,
+                "ram_extraida_sku": ram_def or "RAM-DDR4-8G",
+                "disco_extraido_sku": "",
+                "cargador_extraido_sku": "",
+                "otros_skus_extraidos": "",
+                "destino_sub_almacen": "",
+                "observaciones": "Sin serial y no enciende -> genera PROV-... y sugiere INCIDENCIAS",
+            },
+        ]
+        titulo_barra = "RECEPCIÓN MASIVA DE EQUIPOS — ALFA IMPORTACIONES (ALM-01 · 5 Sub-Almacenes)"
+
+    last_data_row = max(5, 4 + len(filas_datos))
+
+    # Barra superior de auditoría (Filas 1-2)
+    ws_eq["A1"] = titulo_barra
+    ws_eq["A1"].font = Font(name="Calibri", size=11, bold=True, color="0B2A59")
+    ws_eq["A2"] = "Total Equipos:"
+    ws_eq["B2"] = f"=COUNTA(G5:G{last_data_row})"
+    ws_eq["C2"] = "Reales:"
+    ws_eq["D2"] = f'=COUNTIF(B5:B{last_data_row},"REAL")'
+    ws_eq["E2"] = "Provisionales:"
+    ws_eq["F2"] = f'=COUNTIF(B5:B{last_data_row},"PROVISIONAL_AUTO")'
+    ws_eq["I2"] = "Total Costo Inicial:"
+    ws_eq["J2"] = f"=ROUND(SUM(L5:L{last_data_row}),2)"
+    ws_eq["L2"] = "Total 1.1.05:"
+    ws_eq["M2"] = f"=ROUND(SUM(Q5:Q{last_data_row}),2)"
+    ws_eq["O2"] = "Total 1.1.04:"
+    ws_eq["P2"] = f"=ROUND(SUM(R5:R{last_data_row}),2)"
+    ws_eq["R2"] = "Cuadre ($0.00):"
+    ws_eq["S2"] = "=ROUND((M2+P2)-J2,2)"
+    for col_i in range(1, len(headers_eq) + 1):
+        cell_b = ws_eq.cell(row=2, column=col_i)
+        cell_b.fill = verde_suave if col_i in (18, 19) else azul_claro
+        cell_b.font = fuente_sub
+        if col_i in (10, 13, 16, 19):
+            cell_b.number_format = "#,##0.00"
+
+    # Fila 4: Encabezados
+    for col_idx, h_name in enumerate(headers_eq, start=1):
+        c = ws_eq.cell(row=4, column=col_idx, value=h_name)
+        c.fill = azul_alfa
+        c.font = fuente_hdr
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = borde
+
+    # Filas de datos (desde fila 5) con fórmulas en vivo
+    rango_sku = f"Catalogo_Tabulador!$A$6:$A${last_tab_row}"
+    rango_costo = f"Catalogo_Tabulador!$E$6:$E${last_tab_row}"
+    for idx_row, d in enumerate(filas_datos, start=5):
+        f_estado = f'=IF(TRIM(A{idx_row})="","PROVISIONAL_AUTO","REAL")'
+        f_costo_ini = f"=ROUND(J{idx_row}+K{idx_row},2)"
+        f_bruto = (
+            f"(IFERROR(INDEX({rango_costo},MATCH(M{idx_row},{rango_sku},0)),0)"
+            f"+IFERROR(INDEX({rango_costo},MATCH(N{idx_row},{rango_sku},0)),0)"
+            f"+IFERROR(INDEX({rango_costo},MATCH(O{idx_row},{rango_sku},0)),0))"
+        )
+        f_extraido = f"=ROUND(MIN({f_bruto},L{idx_row}*Catalogo_Tabulador!$B$2),2)"
+        f_base = f"=ROUND(L{idx_row}-Q{idx_row},2)"
+
+        valores = [
+            d["serial"],
+            f_estado,
+            d["orden_compra_ref"],
+            d["guia_courier"],
+            d["tipo_origen"],
+            d["marca"],
+            d["modelo"],
+            d["cpu"],
+            d["enciende"],
+            d["costo_equipo_usd"],
+            d["flete_unitario_usd"],
+            f_costo_ini,
+            d["ram_extraida_sku"],
+            d["disco_extraido_sku"],
+            d["cargador_extraido_sku"],
+            d["otros_skus_extraidos"],
+            f_extraido,
+            f_base,
+            d["destino_sub_almacen"],
+            d["observaciones"],
+        ]
+        for col_idx, val in enumerate(valores, start=1):
+            c = ws_eq.cell(row=idx_row, column=col_idx, value=val)
+            c.font = fuente_norm
+            c.border = borde
+            if col_idx == 1 and not d["serial"]:
+                c.fill = amarillo_suave
+            elif col_idx in (2, 12, 17, 18):
+                c.fill = gris_suave
+            if col_idx in (10, 11, 12, 17, 18):
+                c.number_format = "#,##0.00"
+
+    # Listas desplegables (DataValidation) sobre todo el rango de trabajo
+    rango_validacion_fin = max(last_data_row + 50, 150)
+    dv_sku = DataValidation(type="list", formula1=f"={rango_sku}", allow_blank=True)
+    ws_eq.add_data_validation(dv_sku)
+    dv_sku.add(f"M5:O{rango_validacion_fin}")
+
+    dv_origen = DataValidation(type="list", formula1='"TRANSITO,COMPRA_HISTORICA,COMPRA_NUEVA"', allow_blank=True)
+    ws_eq.add_data_validation(dv_origen)
+    dv_origen.add(f"E5:E{rango_validacion_fin}")
+
+    dv_enciende = DataValidation(type="list", formula1='"SI,NO"', allow_blank=True)
+    ws_eq.add_data_validation(dv_enciende)
+    dv_enciende.add(f"I5:I{rango_validacion_fin}")
+
+    dv_dest = DataValidation(type="list", formula1='"PREPARACION,INCIDENCIAS,CEMENTERIO"', allow_blank=True)
+    ws_eq.add_data_validation(dv_dest)
+    dv_dest.add(f"S5:S{rango_validacion_fin}")
+
+    ws_eq.freeze_panes = "A5"
+    anchos_eq = [20, 18, 18, 16, 18, 14, 22, 16, 10, 16, 16, 16, 18, 18, 18, 20, 16, 16, 18, 32]
+    for i, w in enumerate(anchos_eq, start=1):
+        ws_eq.column_dimensions[get_column_letter(i)].width = w
+
+    # 2) Pestaña Componentes_Directos
+    headers_comp = [
+        "sku",
+        "cantidad",
+        "costo_unitario_usd",
+        "tipo_origen",
+        "origen_referencia",
+        "observaciones",
+    ]
+    ws_comp.append(headers_comp)
+    for col_idx in range(1, len(headers_comp) + 1):
+        c = ws_comp.cell(row=1, column=col_idx)
+        c.fill = azul_alfa
+        c.font = fuente_hdr
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = borde
+
+    # Solo incluir fila de ejemplo si NO es precarga de compra (para evitar cargar ejemplo al subir lote precargado)
+    if precarga is None:
+        ws_comp.append(["RAM-DDR4-8G", 5, 24.30, "TRANSITO", "CAJA-COMP-01", "Ejemplo de compra directa de RAM"])
+        for col_idx in range(1, len(headers_comp) + 1):
+            c = ws_comp.cell(row=2, column=col_idx)
+            c.fill = gris_suave
+            c.font = fuente_norm
+            c.border = borde
+            if col_idx == 3:
+                c.number_format = "#,##0.00"
+
+    dv_sku_c = DataValidation(type="list", formula1=f"={rango_sku}", allow_blank=True)
+    ws_comp.add_data_validation(dv_sku_c)
+    dv_sku_c.add("A2:A200")
+
+    ws_comp.freeze_panes = "A2"
+    anchos_comp = [20, 12, 20, 20, 20, 38]
+    for i, w in enumerate(anchos_comp, start=1):
+        ws_comp.column_dimensions[get_column_letter(i)].width = w
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -343,13 +720,19 @@ def generar_plantilla_recepcion_masiva_xlsx(bd: Session) -> bytes:
     return buf.getvalue()
 
 
-def _leer_hoja_como_dicts(ws) -> list[tuple[int, dict[str, Any]]]:
+def _leer_hoja_como_dicts(ws, claves_esperadas: tuple[str, ...] = ("serial", "modelo", "sku")) -> list[tuple[int, dict[str, Any]]]:
     filas = list(ws.iter_rows(values_only=True))
     if not filas:
         return []
-    headers = [_norm_header(h) for h in filas[0]]
+    header_idx = 0
+    for idx_h, fila_h in enumerate(filas[:10]):
+        norm_set = {_norm_header(h) for h in fila_h if h is not None}
+        if any(k in norm_set for k in claves_esperadas):
+            header_idx = idx_h
+            break
+    headers = [_norm_header(h) for h in filas[header_idx]]
     salida: list[tuple[int, dict[str, Any]]] = []
-    for idx, valores in enumerate(filas[1:], start=2):
+    for idx, valores in enumerate(filas[header_idx + 1:], start=header_idx + 2):
         if all(v is None or str(v).strip() == "" for v in valores):
             continue
         reg: dict[str, Any] = {}
@@ -428,11 +811,18 @@ def simular_recepcion_masiva_xlsx(bd: Session, contenido_bytes: bytes) -> dict[s
             serial_raw = _str_celda(row.get("serial")).upper()
             marca = _str_celda(row.get("marca"))
             modelo = _str_celda(row.get("modelo"))
+            cpu = _str_celda(row.get("cpu"))
+            costo_eq = _parse_decimal(row.get("costo_equipo_usd"))
+            flete_u = _parse_decimal(row.get("flete_unitario_usd")) or Decimal("0.00")
             costo_ini = _parse_decimal(row.get("costo_inicial_usd"))
+            if costo_ini is None and costo_eq is not None:
+                costo_ini = _q2(costo_eq + flete_u)
             tipo_origen = _str_celda(row.get("tipo_origen")).upper() or "TRANSITO"
             enciende = _parse_bool_enciende(row.get("enciende"))
             destino_raw = _str_celda(row.get("destino_sub_almacen")).upper()
-            origen_ref = _str_celda(row.get("origen_referencia"))
+            orden_ref = _str_celda(row.get("orden_compra_ref"))
+            guia_c = _str_celda(row.get("guia_courier"))
+            origen_ref = _str_celda(row.get("origen_referencia")) or orden_ref or guia_c
             obs = _str_celda(row.get("observaciones"))
 
             if not modelo:
@@ -558,9 +948,12 @@ def simular_recepcion_masiva_xlsx(bd: Session, contenido_bytes: bytes) -> dict[s
                 "estado_serial": "PROVISIONAL_AUTO" if es_provisional else "REAL",
                 "marca": marca,
                 "modelo": modelo,
+                "cpu": cpu,
                 "enciende": enciende,
                 "tipo_origen": tipo_origen,
                 "destino_sub_almacen": destino,
+                "costo_equipo_usd": float(costo_eq if costo_eq is not None else costo_ini),
+                "flete_unitario_usd": float(flete_u),
                 "costo_inicial_usd": float(costo_ini),
                 "total_extraido_usd": float(total_ext),
                 "costo_base_usd": float(costo_base),
@@ -770,10 +1163,12 @@ def confirmar_recepcion_masiva_xlsx(
                 serial=item["serial_sugerido"],
                 marca=item["marca"],
                 modelo=item["modelo"],
+                procesador=item.get("cpu", ""),
                 ubicacion_id=almacen.id,
                 sub_almacen=destino,
                 estado=estado_eq,
-                costo_compra_usd=costo_ini,
+                costo_compra_usd=_q2(item.get("costo_equipo_usd", costo_ini)),
+                costo_flete_usd=_q2(item.get("flete_unitario_usd", 0)),
                 primer_costo_usd=costo_ini,
                 costo_base_usd=costo_base,
                 costo_prep_usd=Decimal("0.00"),

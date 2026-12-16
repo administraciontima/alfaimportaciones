@@ -22,6 +22,7 @@ from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requeri
 from app.servicios.recepcion_masiva_servicio import (
     confirmar_recepcion_masiva_xlsx,
     generar_plantilla_recepcion_masiva_xlsx,
+    listar_compras_pendientes_precarga,
     regularizar_serial_equipo,
     simular_recepcion_masiva_xlsx,
 )
@@ -697,18 +698,47 @@ def endpoint_baja_cementerio(
     }
 
 
+@enrutador.get("/api/recepcion/masiva/compras-pendientes")
+def endpoint_listar_compras_pendientes_precarga(
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_ALMACEN)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve compras y lotes en tránsito pendientes para precarga rápida de la plantilla Excel."""
+    items = listar_compras_pendientes_precarga(bd)
+    return {"total": len(items), "items": items}
+
+
 @enrutador.get("/api/recepcion/masiva/plantilla")
 def endpoint_descargar_plantilla_recepcion_masiva(
+    compra_id: int | None = Query(default=None),
+    orden_compra_ref: str | None = Query(default=None),
+    cantidad_recibir: int | None = Query(default=None, ge=1, le=2000),
+    guia_courier: str | None = Query(default=None),
+    flete_total_usd: Decimal | None = Query(default=None, ge=Decimal("0")),
+    sku_ram_default: str | None = Query(default=None),
+    sku_disco_default: str | None = Query(default=None),
+    sku_cargador_default: str | None = Query(default=None),
     _usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_ALMACEN)),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
-    """Descarga Plantilla_Recepcion_Masiva_Alfa.xlsx con el Tabulador de Componentes cargado en vivo."""
-    contenido = generar_plantilla_recepcion_masiva_xlsx(bd)
+    """Descarga Plantilla_Recepcion_Masiva_Alfa.xlsx (vacía o precargada desde compra/lote con flete prorrateado)."""
+    contenido = generar_plantilla_recepcion_masiva_xlsx(
+        bd,
+        compra_id=compra_id,
+        orden_compra_ref=orden_compra_ref,
+        cantidad_recibir=cantidad_recibir,
+        guia_courier=guia_courier,
+        flete_total_usd=flete_total_usd,
+        sku_ram_default=sku_ram_default,
+        sku_disco_default=sku_disco_default,
+        sku_cargador_default=sku_cargador_default,
+    )
+    sufijo = f"_{orden_compra_ref.strip()}" if orden_compra_ref else (f"_Compra{compra_id}" if compra_id else "")
     return Response(
         content=contenido,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": 'attachment; filename="Plantilla_Recepcion_Masiva_Alfa.xlsx"'
+            "Content-Disposition": f'attachment; filename="Plantilla_Recepcion_Masiva_Alfa{sufijo}.xlsx"'
         },
     )
 
