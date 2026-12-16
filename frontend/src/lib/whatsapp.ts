@@ -519,8 +519,8 @@ export function construirUrlWhatsApp(
   const tel = normalizarTelefonoVenezuela(telefono);
   const textoCodificado = encodeURIComponent(mensaje);
   return tel
-    ? `https://wa.me/${tel}?text=${textoCodificado}`
-    : `https://wa.me/?text=${textoCodificado}`;
+    ? `https://api.whatsapp.com/send?phone=${tel}&text=${textoCodificado}`
+    : `https://api.whatsapp.com/send?text=${textoCodificado}`;
 }
 
 /**

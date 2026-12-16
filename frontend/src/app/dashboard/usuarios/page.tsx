@@ -149,16 +149,16 @@ export default function PaginaPersonalYUsuarios() {
   }) => {
     const identificador = (c.usuario || c.correo || c.nombre || "").trim();
     return [
-      `Hola ${c.nombre}, aquí tienes tu acceso a *Alfa Admin*:`,
+      `Hola ${c.nombre}, aqui tienes tu acceso a *Alfa Admin*:`,
       ``,
-      `🔗 *Enlace:* ${c.url_app}`,
-      `👤 *Usuario:* ${identificador}`,
-      ...(c.correo && c.correo !== identificador ? [`📧 *Correo:* ${c.correo}`] : []),
-      `🔑 *Clave temporal:* ${c.clave_temporal}`,
-      `🛡️ *Rol asignado:* ${ETIQUETA_CORTA_ROL[c.rol] || c.rol}`,
+      `*Enlace:* ${c.url_app}/login`,
+      `*Usuario:* ${identificador}`,
+      ...(c.correo && c.correo !== identificador ? [`*Correo:* ${c.correo}`] : []),
+      `*Clave temporal:* ${c.clave_temporal}`,
+      `*Rol asignado:* ${ETIQUETA_CORTA_ROL[c.rol] || c.rol}`,
       ``,
-      `ℹ️ Tus permisos en la plataforma dependen de tu rol asignado.`,
-      `📲 *Instalar como App:* Al abrir el enlace, pulsa "Instalar App" (en Windows/Mac/Android) o Compartir → "Agregar a pantalla de inicio" (en iPhone Safari).`,
+      `Tus permisos en la plataforma dependen de tu rol asignado.`,
+      `*Instalar como App:* Al abrir el enlace, pulsa "Instalar App" (en Windows/Mac/Android) o Compartir -> "Agregar a pantalla de inicio" (en iPhone Safari).`,
     ].join("\n");
   };
 
@@ -1172,6 +1172,16 @@ export default function PaginaPersonalYUsuarios() {
                     construirMensajeAcceso(credencialesCompartir),
                     credencialesCompartir.telefono
                   )}
+                  onClick={() => {
+                    try {
+                      void navigator.clipboard.writeText(
+                        construirMensajeAcceso(credencialesCompartir)
+                      );
+                      setCopiadoCreds(true);
+                    } catch {
+                      // ignorar si el navegador restringe portapapeles
+                    }
+                  }}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
