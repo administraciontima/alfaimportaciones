@@ -624,6 +624,12 @@ def finalizar_preparacion_equipo(
     if eq is None:
         raise HTTPException(status_code=404, detail="Equipo no encontrado.")
 
+    if bool(eq.serial_provisional):
+        raise HTTPException(
+            status_code=422,
+            detail="Debe regularizar el serial real del equipo antes de pasarlo a Producto Terminado.",
+        )
+
     sub_actual = resolver_sub_almacen_equipo(eq)
     if sub_actual not in (SubAlmacenGuaparo.PREPARACION.value, SubAlmacenGuaparo.INCIDENCIAS.value):
         raise HTTPException(

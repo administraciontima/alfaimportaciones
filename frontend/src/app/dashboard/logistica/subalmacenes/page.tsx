@@ -8,7 +8,9 @@ import {
   Box,
   CheckCircle2,
   Cpu,
+  FileSpreadsheet,
   History,
+  KeyRound,
   Package,
   Plus,
   RefreshCw,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
+import ModalCargaMasivaRecepcion from "@/components/ModalCargaMasivaRecepcion";
 
 interface TarjetaSub {
   clave: string;
@@ -44,6 +47,10 @@ interface ComponenteStock {
 interface EquipoSub {
   id: number;
   serial: string;
+  serial_provisional?: boolean;
+  serial_provisional_anterior?: string | null;
+  enciende_recepcion?: boolean;
+  lote_recepcion_codigo?: string | null;
   marca: string;
   modelo: string;
   procesador: string;
@@ -118,6 +125,10 @@ export default function PaginaSubAlmacenesGuaparo() {
   const [componentes, setComponentes] = useState<ComponenteStock[]>([]);
   const [equipos, setEquipos] = useState<EquipoSub[]>([]);
   const [donantes, setDonantes] = useState<EquipoSub[]>([]);
+  const [modalCargaMasiva, setModalCargaMasiva] = useState(false);
+  const [eqRegularizar, setEqRegularizar] = useState<EquipoSub | null>(null);
+  const [serialRealInput, setSerialRealInput] = useState("");
+  const [motivoRegularizar, setMotivoRegularizar] = useState("");
   const [tabulador, setTabulador] = useState<TabuladorCompItem[]>([]);
   const [topePct, setTopePct] = useState(0.7);
   const [cargando, setCargando] = useState(true);
@@ -355,6 +366,31 @@ export default function PaginaSubAlmacenesGuaparo() {
     }
   };
 
+  const ejecutarRegularizacionSerial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!eqRegularizar || !serialRealInput.trim()) return;
+    setError(null);
+    try {
+      const resp = await solicitarApi<{ serial_anterior: string; serial_real: string }>(
+        `/api/equipos/${eqRegularizar.id}/regularizar-serial`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            serial_real: serialRealInput.trim().toUpperCase(),
+            motivo: motivoRegularizar.trim(),
+          }),
+        }
+      );
+      setMensaje(`Serial regularizado: ${resp.serial_anterior} → ${resp.serial_real}.`);
+      setEqRegularizar(null);
+      setSerialRealInput("");
+      setMotivoRegularizar("");
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo regularizar el serial.");
+    }
+  };
+
   const iconoTarjeta = (clave: string) => {
     if (clave === "COMPONENTES") return <Cpu className="w-4 h-4" />;
     if (clave === "PREPARACION") return <Wrench className="w-4 h-4" />;
@@ -378,6 +414,13 @@ export default function PaginaSubAlmacenesGuaparo() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalCargaMasiva(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" /> Carga Masiva de Recepción
+          </button>
           <button
             type="button"
             onClick={() => setModalDesarme(true)}
@@ -515,6 +558,11 @@ export default function PaginaSubAlmacenesGuaparo() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-mono text-xs font-black text-[#003566]">{d.serial}</span>
+                      {d.serial_provisional && (
+                        <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-black">
+                          SERIAL PROVISIONAL
+                        </span>
+                      )}
                       <span className="ml-2 text-sm font-bold text-slate-900">
                         {d.marca} {d.modelo}
                       </span>
@@ -525,6 +573,19 @@ export default function PaginaSubAlmacenesGuaparo() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {d.serial_provisional && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEqRegularizar(d);
+                            setSerialRealInput("");
+                            setMotivoRegularizar("");
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" /> Regularizar Serial Real
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void abrirHojaVida(d.id)}
@@ -594,7 +655,14 @@ export default function PaginaSubAlmacenesGuaparo() {
                 ) : (
                   equipos.map((eq) => (
                     <tr key={eq.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 pr-3 font-mono font-bold text-[#003566]">{eq.serial}</td>
+                      <td className="py-2.5 pr-3 font-mono font-bold text-[#003566]">
+                        <div>{eq.serial}</div>
+                        {eq.serial_provisional && (
+                          <span className="inline-flex items-center mt-0.5 px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[9px] font-black">
+                            SERIAL PROVISIONAL
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2.5 pr-3">
                         <div className="font-bold text-slate-900">
                           {eq.marca} {eq.modelo}
@@ -611,6 +679,19 @@ export default function PaginaSubAlmacenesGuaparo() {
                       {esAdmin && <td className="py-2.5 pr-3 text-right font-bold text-emerald-700">{fmtUsd(eq.costo_final_usd)}</td>}
                       <td className="py-2.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          {eq.serial_provisional && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEqRegularizar(eq);
+                                setSerialRealInput("");
+                                setMotivoRegularizar("");
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer"
+                            >
+                              <KeyRound className="w-3 h-3" /> Regularizar Serial Real
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void abrirHojaVida(eq.id)}
@@ -960,6 +1041,88 @@ export default function PaginaSubAlmacenesGuaparo() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal Carga Masiva de Recepción (Dry-Run + Confirmar) */}
+      {modalCargaMasiva && (
+        <ModalCargaMasivaRecepcion
+          esAdmin={esAdmin}
+          onClose={() => setModalCargaMasiva(false)}
+          onSuccess={(msg) => {
+            setMensaje(msg);
+            void cargarTodo();
+          }}
+        />
+      )}
+
+      {/* Modal Regularizar Serial Real */}
+      {eqRegularizar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={ejecutarRegularizacionSerial}
+            className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-[#000814] flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-amber-600" />
+                  Regularizar Serial Real
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Actual: <b className="font-mono text-amber-800">{eqRegularizar.serial}</b> — {eqRegularizar.marca} {eqRegularizar.modelo}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEqRegularizar(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Serial Real Definitivo (escanear o escribir) *</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={serialRealInput}
+                  onChange={(e) => setSerialRealInput(e.target.value)}
+                  placeholder="Ej. PF3X9K2M"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Observación (opcional)</label>
+                <input
+                  type="text"
+                  value={motivoRegularizar}
+                  onChange={(e) => setMotivoRegularizar(e.target.value)}
+                  placeholder="Ej. Obtenido desde BIOS al encender"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEqRegularizar(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Guardar Serial Real
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

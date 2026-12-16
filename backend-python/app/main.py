@@ -547,6 +547,9 @@ def asegurar_columnas_compatibles() -> None:
             ("costo_base_usd", "NUMERIC(12,2) NOT NULL DEFAULT 0"),
             ("costo_prep_usd", "NUMERIC(12,2) NOT NULL DEFAULT 0"),
             ("valor_remanente_usd", "NUMERIC(12,2) NOT NULL DEFAULT 0"),
+            ("enciende_recepcion", "BOOLEAN NOT NULL DEFAULT TRUE"),
+            ("lote_recepcion_codigo", "VARCHAR(50) NULL"),
+            ("serial_provisional_anterior", "VARCHAR(100) NULL"),
         ]
         for nombre_col, ddl_col in nuevas_eq_et:
             if nombre_col not in columnas_eq_et:

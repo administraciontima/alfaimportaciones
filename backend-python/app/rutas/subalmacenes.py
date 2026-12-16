@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,12 @@ from app.modelos_logistica import (
     TabuladorComponente,
 )
 from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
+from app.servicios.recepcion_masiva_servicio import (
+    confirmar_recepcion_masiva_xlsx,
+    generar_plantilla_recepcion_masiva_xlsx,
+    regularizar_serial_equipo,
+    simular_recepcion_masiva_xlsx,
+)
 from app.servicios.subalmacenes_servicio import (
     CLAVE_TOPE_DESPIECE,
     calcular_despiece_con_tope,
@@ -120,6 +126,11 @@ class BajaCementerioEntrada(BaseModel):
     motivo: str = Field(min_length=3, max_length=400)
 
 
+class RegularizarSerialEntrada(BaseModel):
+    serial_real: str = Field(min_length=3, max_length=100)
+    motivo: str = Field(default="", max_length=300)
+
+
 def _serializar_equipo_sub(eq: Equipo, ver_costos: bool) -> dict[str, Any]:
     sub = resolver_sub_almacen_equipo(eq)
     base = float(eq.costo_base_usd or eq.primer_costo_usd or eq.costo_compra_usd or 0)
@@ -129,6 +140,10 @@ def _serializar_equipo_sub(eq: Equipo, ver_costos: bool) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": eq.id,
         "serial": eq.serial,
+        "serial_provisional": bool(eq.serial_provisional),
+        "serial_provisional_anterior": eq.serial_provisional_anterior,
+        "enciende_recepcion": bool(eq.enciende_recepcion),
+        "lote_recepcion_codigo": eq.lote_recepcion_codigo,
         "marca": eq.marca,
         "modelo": eq.modelo,
         "procesador": eq.procesador,
@@ -680,3 +695,58 @@ def endpoint_baja_cementerio(
         **res,
         "merma_contabilizada_usd": float(res["merma_contabilizada_usd"]),
     }
+
+
+@enrutador.get("/api/recepcion/masiva/plantilla")
+def endpoint_descargar_plantilla_recepcion_masiva(
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_ALMACEN)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Descarga Plantilla_Recepcion_Masiva_Alfa.xlsx con el Tabulador de Componentes cargado en vivo."""
+    contenido = generar_plantilla_recepcion_masiva_xlsx(bd)
+    return Response(
+        content=contenido,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="Plantilla_Recepcion_Masiva_Alfa.xlsx"'
+        },
+    )
+
+
+@enrutador.post("/api/recepcion/masiva/simular")
+async def endpoint_simular_recepcion_masiva(
+    archivo: UploadFile = File(...),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_ALMACEN)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Auditoría Dry-Run sin escribir en base de datos."""
+    contenido = await archivo.read()
+    return simular_recepcion_masiva_xlsx(bd, contenido)
+
+
+@enrutador.post("/api/recepcion/masiva/confirmar", status_code=status.HTTP_201_CREATED)
+async def endpoint_confirmar_recepcion_masiva(
+    archivo: UploadFile = File(...),
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_ALMACEN)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Ejecuta la carga masiva de recepción en una sola transacción atómica (todo o nada)."""
+    contenido = await archivo.read()
+    return confirmar_recepcion_masiva_xlsx(bd, contenido_bytes=contenido, usuario=usuario)
+
+
+@enrutador.patch("/api/equipos/{equipo_id}/regularizar-serial")
+def endpoint_regularizar_serial(
+    equipo_id: int,
+    datos: RegularizarSerialEntrada,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_ALMACEN)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Reemplaza el serial provisional (PROV-...) por el serial real definitivo con auditoría."""
+    return regularizar_serial_equipo(
+        bd,
+        equipo_id=equipo_id,
+        serial_real=datos.serial_real,
+        motivo=datos.motivo,
+        usuario=usuario,
+    )
