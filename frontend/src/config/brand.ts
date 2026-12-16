@@ -5,7 +5,7 @@ export const MARCA_ALFA = {
   razonSocial: "ALFA IMPORTACIONES, C.A.",
   rif: "J-50793794-1",
   direccionPrincipal: "CC Free Market, Local T38, Naguanagua, Valencia",
-  urlApp: "https://alfa-admin-web.vercel.app",
+  urlApp: "https://alfa-admin-web-kappa.vercel.app",
   sucursales: [
     "Almacén Guaparo Norte",
     "Local T38",

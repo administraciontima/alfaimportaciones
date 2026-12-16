@@ -474,6 +474,12 @@ def restablecer_clave_usuario(
     )
     bd.commit()
 
+    import os as _os_url
+    url_frontend = (
+        _os_url.getenv("FRONTEND_URL")
+        or _os_url.getenv("NEXT_PUBLIC_APP_URL")
+        or "https://alfa-admin-web-kappa.vercel.app"
+    ).strip().rstrip("/")
     return {
         "usuario_id": usuario.id,
         "nombre": usuario.nombre,
@@ -484,7 +490,7 @@ def restablecer_clave_usuario(
         "clave_temporal": clave_temporal,
         "debe_cambiar_clave": True,
         "cuenta_bloqueada": False,
-        "url_app": "https://alfa-admin-web.vercel.app",
+        "url_app": url_frontend,
     }
 
 

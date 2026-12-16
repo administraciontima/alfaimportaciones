@@ -273,7 +273,7 @@ def _dibujar_etiqueta(
     try:
         frontend_url = (
             os.getenv("FRONTEND_URL")
-            or "https://alfa-admin-web.vercel.app"
+            or "https://alfa-admin-web-kappa.vercel.app"
         ).rstrip("/")
         qr_payload = (
             f"{frontend_url}/escaner?serial={quote(serial)}"
@@ -450,7 +450,7 @@ def _dibujar_etiqueta_50x30(
     try:
         frontend_url = (
             os.getenv("FRONTEND_URL")
-            or "https://alfa-admin-web.vercel.app"
+            or "https://alfa-admin-web-kappa.vercel.app"
         ).rstrip("/")
         qr_payload = (
             f"{frontend_url}/escaner?serial={quote(serial)}"
@@ -648,7 +648,7 @@ def _dibujar_etiqueta_articulo_50x30(
     try:
         frontend_url = (
             os.getenv("FRONTEND_URL")
-            or "https://alfa-admin-web.vercel.app"
+            or "https://alfa-admin-web-kappa.vercel.app"
         ).rstrip("/")
         qr_payload = f"{frontend_url}/escaner?sku={quote(sku)}" if sku else "SIN-SKU"
         qr_widget = qr.QrCodeWidget(qr_payload)
@@ -728,7 +728,7 @@ def _dibujar_etiqueta_articulo_carta(
     try:
         frontend_url = (
             os.getenv("FRONTEND_URL")
-            or "https://alfa-admin-web.vercel.app"
+            or "https://alfa-admin-web-kappa.vercel.app"
         ).rstrip("/")
         qr_payload = f"{frontend_url}/escaner?sku={quote(sku)}" if sku else "SIN-SKU"
         qr_widget = qr.QrCodeWidget(qr_payload)

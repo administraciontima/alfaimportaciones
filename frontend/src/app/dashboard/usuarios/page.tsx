@@ -116,7 +116,14 @@ export default function PaginaPersonalYUsuarios() {
         method: "POST",
         body: JSON.stringify({}),
       });
-      setCredencialesCompartir(resp);
+      const origenActual =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin
+          : resp.url_app;
+      setCredencialesCompartir({
+        ...resp,
+        url_app: origenActual || resp.url_app,
+      });
       setCopiadoCreds(false);
       setCopiadaClaveSolo(false);
       await cargarDatos();
@@ -133,16 +140,19 @@ export default function PaginaPersonalYUsuarios() {
 
   const construirMensajeAcceso = (c: {
     nombre: string;
+    usuario?: string;
     correo: string;
     rol: string;
     clave_temporal: string;
     url_app: string;
   }) => {
+    const identificador = (c.usuario || c.correo || c.nombre || "").trim();
     return [
       `Hola ${c.nombre}, aquí tienes tu acceso a *Alfa Admin*:`,
       ``,
       `🔗 *Enlace:* ${c.url_app}`,
-      `📧 *Correo:* ${c.correo}`,
+      `👤 *Usuario:* ${identificador}`,
+      ...(c.correo && c.correo !== identificador ? [`📧 *Correo:* ${c.correo}`] : []),
       `🔑 *Clave temporal:* ${c.clave_temporal}`,
       `🛡️ *Rol asignado:* ${ETIQUETA_CORTA_ROL[c.rol] || c.rol}`,
       ``,

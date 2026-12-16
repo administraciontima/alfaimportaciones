@@ -1153,7 +1153,7 @@ def _obtener_o_crear_sesion_escaner(
 
     frontend_url = (
         os.getenv("FRONTEND_URL")
-        or "https://alfa-admin-web.vercel.app"
+        or "https://alfa-admin-web-kappa.vercel.app"
     ).rstrip("/")
     url_vincular = f"{frontend_url}/escaner?sesion={sesion.codigo}"
     qr_svg = generar_qr_svg(url_vincular, size_px=210)

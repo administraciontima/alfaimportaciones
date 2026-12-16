@@ -14,7 +14,7 @@ MARCA_ALFA: dict[str, Any] = {
     "rif": "J-50793794-1",
     "direccion_principal": "CC Free Market, Local T38, Naguanagua, Valencia",
     "telefono_principal": "",
-    "url_app": "https://alfa-admin-web.vercel.app",
+    "url_app": "https://alfa-admin-web-kappa.vercel.app",
     "sucursales": [
         "Almacén Guaparo Norte",
         "Local T38",
