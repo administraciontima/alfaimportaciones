@@ -500,6 +500,9 @@ export function normalizarTelefonoVenezuela(
   if (soloDigitos.startsWith("04") && soloDigitos.length === 11) {
     return `58${soloDigitos.slice(1)}`;
   }
+  if (soloDigitos.startsWith("580") && soloDigitos.length === 13) {
+    return `58${soloDigitos.slice(3)}`;
+  }
   if (soloDigitos.startsWith("0058")) {
     return soloDigitos.slice(2);
   }

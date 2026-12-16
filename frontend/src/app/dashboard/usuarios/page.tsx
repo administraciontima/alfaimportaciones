@@ -29,6 +29,7 @@ import ModalNuevoIngresoPersonal, {
   type DatosInicialesPersonal,
 } from "@/components/ModalNuevoIngresoPersonal";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { construirUrlWhatsApp } from "@/lib/whatsapp";
 import { ErrorApi, esRolAdministrativo, solicitarApi } from "@/servicios/api";
 import type {
   ModalidadPersonal,
@@ -1167,9 +1168,10 @@ export default function PaginaPersonalYUsuarios() {
                   )}
                 </button>
                 <a
-                  href={`https://wa.me/${(credencialesCompartir.telefono || "").replace(/\D/g, "")}?text=${encodeURIComponent(
-                    construirMensajeAcceso(credencialesCompartir)
-                  )}`}
+                  href={construirUrlWhatsApp(
+                    construirMensajeAcceso(credencialesCompartir),
+                    credencialesCompartir.telefono
+                  )}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
