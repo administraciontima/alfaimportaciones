@@ -16,7 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, subalmacenes, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -543,6 +543,10 @@ def asegurar_columnas_compatibles() -> None:
             ("precio_personalizado", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("motivo_precio_personalizado", "TEXT NULL"),
             ("alerta_margen_bajo", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("sub_almacen", "VARCHAR(30) NULL"),
+            ("costo_base_usd", "NUMERIC(12,2) NOT NULL DEFAULT 0"),
+            ("costo_prep_usd", "NUMERIC(12,2) NOT NULL DEFAULT 0"),
+            ("valor_remanente_usd", "NUMERIC(12,2) NOT NULL DEFAULT 0"),
         ]
         for nombre_col, ddl_col in nuevas_eq_et:
             if nombre_col not in columnas_eq_et:
@@ -834,13 +838,15 @@ def verificar_health_diagnostico(diagnostico: bool = False) -> dict[str, object]
         "servicio": "Alfa Importaciones API",
     }
     if diagnostico:
-        from app.modelos_logistica import TabuladorPrecioCPU
+        from app.modelos_logistica import TabuladorComponente, TabuladorPrecioCPU
         from app.rutas.contabilidad import obtener_balance_general
+        from app.servicios.subalmacenes_servicio import ejecutar_semilla_subalmacenes
         from app.servicios.tabulador_precios import ejecutar_semilla_tabulador
 
         bd = SesionLocal()
         try:
             ejecutar_semilla_tabulador(bd)
+            ejecutar_semilla_subalmacenes(bd)
             bal = obtener_balance_general(_usuario=None, bd=bd)
             act = float((bal.get("activos") or {}).get("total_usd", 0) or 0)
             pas = float((bal.get("pasivos") or {}).get("total_usd", 0) or 0)
@@ -852,6 +858,7 @@ def verificar_health_diagnostico(diagnostico: bool = False) -> dict[str, object]
                     "balance_cuadrado": diff <= 0.01,
                     "diferencia_cuadre_usd": diff,
                     "tabulador_cpu_filas": bd.query(TabuladorPrecioCPU).count(),
+                    "tabulador_componentes_skus": bd.query(TabuladorComponente).count(),
                 }
             )
         finally:
@@ -878,6 +885,7 @@ app.include_router(preparacion_masiva.enrutador)
 app.include_router(recepcion_tecnica.enrutador)
 app.include_router(garantias.enrutador)
 app.include_router(tabulador_precios.enrutador)
+app.include_router(subalmacenes.enrutador)
 app.include_router(ventas_vivo.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)

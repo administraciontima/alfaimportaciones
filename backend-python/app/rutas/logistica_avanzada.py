@@ -94,7 +94,7 @@ ESTADOS_ETIQUETA_UI: dict[str, str] = {
     EstadoEquipo.RESERVADO.value: "Reservado",
     EstadoEquipo.EN_GARANTIA.value: "En Garantía",
     EstadoEquipo.EN_TRANSITO.value: "En Tránsito",
-    EstadoEquipo.HOSPITAL.value: "Hospital",
+    EstadoEquipo.HOSPITAL.value: "Almacén de Incidencias",
     EstadoEquipo.CEMENTERIO.value: "Cementerio",
     EstadoEquipo.VENDIDO.value: "Vendido",
 }

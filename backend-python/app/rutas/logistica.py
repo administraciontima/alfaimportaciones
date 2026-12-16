@@ -1492,6 +1492,14 @@ def crear_traslado(
         EstadoEquipo.VENDIDO.value,
         EstadoEquipo.CEMENTERIO.value,
     }
+    from app.servicios.subalmacenes_servicio import (
+        es_sucursal_almacen,
+        es_sucursal_tienda,
+        resolver_sub_almacen_equipo,
+    )
+    from app.modelos_logistica import SubAlmacenGuaparo
+
+    despacho_desde_almacen_a_tienda = es_sucursal_almacen(origen) and es_sucursal_tienda(destino)
     for eq in equipos:
         if eq.ubicacion_id != datos.origen_id:
             raise HTTPException(
@@ -1503,6 +1511,16 @@ def crear_traslado(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"El equipo '{eq.serial}' está en estado '{eq.estado}' y no puede trasladarse.",
             )
+        if despacho_desde_almacen_a_tienda:
+            sub_eq = resolver_sub_almacen_equipo(eq)
+            if sub_eq != SubAlmacenGuaparo.PRODUCTO_TERMINADO.value or eq.estado != EstadoEquipo.LISTO.value:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"El equipo '{eq.serial}' está en sub-almacén '{sub_eq}' (estado '{eq.estado}'). "
+                        "Solo se permite despachar a tiendas equipos ubicados en PRODUCTO_TERMINADO (LISTO)."
+                    ),
+                )
 
     for comp in datos.componentes:
         disponible = calcular_stock_componente(bd, comp.articulo_id, datos.origen_id)

@@ -67,6 +67,14 @@ class EstadoEquipo(str, Enum):
     VENDIDO = "VENDIDO"
 
 
+class SubAlmacenGuaparo(str, Enum):
+    COMPONENTES = "COMPONENTES"
+    PREPARACION = "PREPARACION"
+    PRODUCTO_TERMINADO = "PRODUCTO_TERMINADO"
+    INCIDENCIAS = "INCIDENCIAS"
+    CEMENTERIO = "CEMENTERIO"
+
+
 class TipoMovimientoInventario(str, Enum):
     COMPRA = "COMPRA"
     TRASLADO_SALIDA = "TRASLADO_SALIDA"
@@ -214,12 +222,16 @@ class Equipo(Base):
     proceso_inicial: Mapped[str] = mapped_column(String(30), default="", nullable=False)
     categoria: Mapped[str] = mapped_column(String(100), default="Laptop", nullable=False)
     ubicacion_id: Mapped[int] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=False)
+    sub_almacen: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     estado: Mapped[str] = mapped_column(String(25), default=EstadoEquipo.EN_TRANSITO.value, nullable=False, index=True)
     estado_previo_traslado: Mapped[str | None] = mapped_column(String(25), nullable=True)
     costo_compra_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_flete_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_taller_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     primer_costo_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    costo_base_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    costo_prep_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    valor_remanente_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_componentes_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     comision_preparacion_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
     costo_final_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
@@ -607,3 +619,79 @@ class TabuladorPrecioAdicional(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class TabuladorComponente(Base):
+    """Tabulador oficial de costeo de componentes extraídos (RAM, Disco, Cargador, Pantalla, Teclado)."""
+
+    __tablename__ = "tabulador_componentes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    sku: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    categoria: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    nombre: Mapped[str] = mapped_column(String(180), nullable=False)
+    origen_tipico: Mapped[str] = mapped_column(String(80), default="DESPIECE_RECEPCION", nullable=False)
+    costo_usd: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+
+class ConfigSubAlmacenes(Base):
+    """Parámetros globales del flujo de 5 Sub-Almacenes (ej. tope_max_despiece_pct = 0.70)."""
+
+    __tablename__ = "config_subalmacenes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    clave: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    valor_decimal: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False)
+    descripcion: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+
+class StockComponentePonderado(Base):
+    """Existencia y Costo Promedio Ponderado por SKU en el sub-almacén COMPONENTES (1.1.05)."""
+
+    __tablename__ = "stock_componentes_ponderado"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    sku: Mapped[str] = mapped_column(String(60), index=True, nullable=False)
+    articulo_id: Mapped[int | None] = mapped_column(ForeignKey("catalogo_articulos.id"), index=True, nullable=True)
+    sucursal_id: Mapped[int] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=False)
+    sub_almacen: Mapped[str] = mapped_column(String(30), default=SubAlmacenGuaparo.COMPONENTES.value, nullable=False)
+    cantidad: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    costo_promedio_usd: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal("0"), nullable=False)
+    valor_total_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    articulo = relationship("CatalogoArticulo")
+    sucursal = relationship("Sucursal")
+
+
+class HistorialCostoEquipo(Base):
+    """Hoja de Vida Financiera del Serial: trazabilidad exacta de costos desde recepción hasta producto terminado o baja."""
+
+    __tablename__ = "historial_costos_equipo"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    equipo_id: Mapped[int] = mapped_column(ForeignKey("equipos.id"), index=True, nullable=False)
+    fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+    evento: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    descripcion: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sku_componente: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    cantidad: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    monto_delta_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    costo_resultante_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), nullable=False)
+    sub_almacen_destino: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    referencia: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+
+    equipo = relationship("Equipo")
+    usuario = relationship("Usuario")

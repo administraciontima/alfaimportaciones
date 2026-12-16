@@ -80,7 +80,7 @@ interface EquipoInventarioItem {
 const PROCESOS_OPCIONES = [
   { val: "REVISION", label: "Revisión" },
   { val: "PREPARACION", label: "Preparación" },
-  { val: "HOSPITAL", label: "Hospital" },
+  { val: "HOSPITAL", label: "Almacén de Incidencias" },
   { val: "CEMENTERIO", label: "Cementerio" },
 ] as const;
 
@@ -570,7 +570,7 @@ export default function PaginaImportacionesCosteo() {
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 font-black text-sm text-[#001D3D] flex items-center gap-2">
             <Wrench className="w-4 h-4 text-[#003566]" />
-            Equipos en Revisión, Preparación, Hospital y Cementerio ({equiposEnProceso.length})
+            Equipos en Revisión, Preparación, Almacén de Incidencias y Cementerio ({equiposEnProceso.length})
           </div>
           {equiposEnProceso.length === 0 ? (
             <p className="p-8 text-xs text-slate-500 text-center">

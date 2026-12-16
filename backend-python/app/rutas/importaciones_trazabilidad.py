@@ -71,7 +71,7 @@ ETIQUETA_PROCESO: dict[str, str] = {
     EstadoEquipo.PENDIENTE_REVISION.value: "Revisión",
     EstadoEquipo.POR_PREPARAR.value: "Preparación",
     EstadoEquipo.EN_PREPARACION.value: "Preparación",
-    EstadoEquipo.HOSPITAL.value: "Hospital",
+    EstadoEquipo.HOSPITAL.value: "Almacén de Incidencias",
     EstadoEquipo.CEMENTERIO.value: "Cementerio",
     EstadoEquipo.LISTO.value: "Disponible",
     EstadoEquipo.VENDIDO.value: "Vendido",

@@ -244,6 +244,12 @@ export default function DisenoDashboard({
           icono: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
           visible: usuario.rol === "DIRECCION",
         },
+        {
+          href: "/dashboard/tabulador-componentes",
+          etiqueta: "Tabulador de Componentes",
+          icono: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
+          visible: esAdmin,
+        },
       ],
     },
     {
@@ -389,6 +395,12 @@ export default function DisenoDashboard({
         {
           href: "/dashboard/logistica/inventario",
           etiqueta: "Inventario y Ajustes",
+          icono: <Boxes className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("inventario_equipos", true),
+        },
+        {
+          href: "/dashboard/logistica/subalmacenes",
+          etiqueta: "Sub-Almacenes Guaparo",
           icono: <Boxes className="w-4 h-4 shrink-0" />,
           visible: tieneMod("inventario_equipos", true),
         },
