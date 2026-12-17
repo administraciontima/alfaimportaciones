@@ -1493,6 +1493,33 @@ export default function PaginaNuevaVentaPOS() {
               if (cliMatch) {
                 setClienteId(String(cliMatch.id));
               }
+              if (pn.pagos_estimados && pn.pagos_estimados.length > 0) {
+                setPagos(
+                  pn.pagos_estimados.map((pg) => {
+                    const instMatch =
+                      (pg.instrumento_id
+                        ? instrumentos.find((i) => i.id === pg.instrumento_id)
+                        : null) ||
+                      instrumentos.find(
+                        (i) =>
+                          (i.nombre_pos || i.nombre || "")
+                            .toLowerCase()
+                            .includes((pg.metodo || "").toLowerCase()) ||
+                          (pg.metodo || "")
+                            .toLowerCase()
+                            .includes((i.nombre_pos || i.nombre || "").toLowerCase())
+                      ) ||
+                      instrumentos[0];
+                    return {
+                      instrumento_id: instMatch ? String(instMatch.id) : "",
+                      monto_moneda_origen: String(pg.monto_usd),
+                      referencia: pg.referencia || "",
+                      parte_pago_serial: "",
+                      parte_pago_modelo: "",
+                    };
+                  })
+                );
+              }
             }}
           />
 

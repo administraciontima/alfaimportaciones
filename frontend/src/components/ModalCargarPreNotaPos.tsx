@@ -4,6 +4,13 @@ import React, { useEffect, useState } from "react";
 import { Clock, Eye, FileText, Search, X } from "lucide-react";
 import { solicitarApi } from "@/servicios/api";
 
+export interface PagoEstimadoPreNota {
+  instrumento_id: number | null;
+  metodo: string;
+  monto_usd: number;
+  referencia: string;
+}
+
 export interface PreNotaPosItem {
   id: number;
   codigo: string;
@@ -18,6 +25,7 @@ export interface PreNotaPosItem {
   modelo_ofrecido_actual: string;
   precio_ofrecido_actual_usd: number;
   forma_pago_estimada: string;
+  pagos_estimados?: PagoEstimadoPreNota[];
   observaciones_online: string;
   segundos_restantes: number;
 }
@@ -109,6 +117,18 @@ export default function ModalCargarPreNotaPos({
                     Ofrecido: <b>{pn.modelo_ofrecido_actual}</b> ·{" "}
                     <b className="text-emerald-700">${pn.precio_ofrecido_actual_usd.toFixed(2)}</b>
                   </p>
+                  {pn.pagos_estimados && pn.pagos_estimados.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {pn.pagos_estimados.map((pg, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded bg-[#EDF3FA] text-[#003566] text-[10px] font-bold"
+                        >
+                          {pg.metodo}: ${pg.monto_usd.toFixed(2)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <p className="text-[11px] text-slate-500">
                     Lead: <b>{pn.asesor_online_nombre}</b> · Destino: {pn.sucursal_destino_nombre}
                   </p>

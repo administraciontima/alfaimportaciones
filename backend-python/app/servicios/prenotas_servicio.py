@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+import json
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -138,6 +139,33 @@ def vencer_prenotas_expiradas_en_lote(bd: Session) -> int:
     return vencidas
 
 
+def _parsear_pagos_estimados(raw: str | None) -> list[dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, list):
+            return []
+        salida: list[dict[str, Any]] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            metodo = str(item.get("metodo") or "").strip()
+            monto = float(_q2(item.get("monto_usd") or 0))
+            if not metodo or monto <= 0:
+                continue
+            inst_id = item.get("instrumento_id")
+            salida.append({
+                "instrumento_id": int(inst_id) if inst_id not in (None, "", 0) else None,
+                "metodo": metodo,
+                "monto_usd": monto,
+                "referencia": str(item.get("referencia") or "").strip(),
+            })
+        return salida
+    except Exception:
+        return []
+
+
 def _segundos_restantes(pn: PreNotaVenta) -> int:
     if pn.estado != EstadoPreNota.PENDIENTE.value:
         return 0
@@ -175,6 +203,7 @@ def serializar_prenota(
         "modelo_ofrecido_actual": pn.modelo_ofrecido_actual,
         "precio_ofrecido_actual_usd": float(_q2(pn.precio_ofrecido_actual_usd)),
         "forma_pago_estimada": pn.forma_pago_estimada,
+        "pagos_estimados": _parsear_pagos_estimados(getattr(pn, "pagos_estimados_json", "[]")),
         "observaciones_online": pn.observaciones_online,
         # Vigencia y cierre
         "estado": pn.estado,

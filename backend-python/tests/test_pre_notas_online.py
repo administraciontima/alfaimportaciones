@@ -169,7 +169,10 @@ def test_flujo_completo_prenotas_online_48h_pos_comision_y_rbac() -> None:
                 "cliente_telefono": "04141234567",
                 "modelo_ofrecido": "Lenovo ThinkPad T495",
                 "precio_ofrecido_usd": 325.00,
-                "forma_pago_estimada": "Zelle",
+                "pagos_estimados": [
+                    {"instrumento_id": inst_id, "metodo": "Zelle", "monto_usd": 200.00, "referencia": "ZEL-001"},
+                    {"metodo": "Efectivo USD", "monto_usd": 125.00, "referencia": ""},
+                ],
                 "observaciones_online": "Retira hoy en la tarde",
             },
         )
@@ -178,6 +181,10 @@ def test_flujo_completo_prenotas_online_48h_pos_comision_y_rbac() -> None:
         pn_id = pn["id"]
         assert pn["codigo"].startswith("PN-")
         assert pn["estado"] == "PENDIENTE"
+        assert len(pn["pagos_estimados"]) == 2
+        assert pn["pagos_estimados"][0]["monto_usd"] == 200.0
+        assert pn["pagos_estimados"][1]["monto_usd"] == 125.0
+        assert "Zelle ($200.00)" in pn["forma_pago_estimada"]
         assert pn["modelo_ofrecido_original"] == "Lenovo ThinkPad T495"
         assert pn["precio_ofrecido_original_usd"] == 325.0
 

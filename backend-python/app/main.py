@@ -559,6 +559,14 @@ def asegurar_columnas_compatibles() -> None:
                         text(f"ALTER TABLE equipos ADD COLUMN {nombre_col} {ddl_col}")
                     )
 
+    if inspector.has_table("pre_notas_venta"):
+        columnas_pn = {col["name"] for col in inspector.get_columns("pre_notas_venta")}
+        if "pagos_estimados_json" not in columnas_pn:
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text("ALTER TABLE pre_notas_venta ADD COLUMN pagos_estimados_json TEXT NOT NULL DEFAULT '[]'")
+                )
+
     if inspector.has_table("ordenes_recepcion_tecnica"):
         columnas_ort = {col["name"] for col in inspector.get_columns("ordenes_recepcion_tecnica")}
         nuevas_ort = [

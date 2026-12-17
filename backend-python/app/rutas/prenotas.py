@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
+import json
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -36,6 +37,39 @@ def _q2(val: Decimal | float | int | str | None) -> Decimal:
     return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+class PagoEstimadoEntrada(BaseModel):
+    instrumento_id: int | None = None
+    metodo: str = Field(min_length=1, max_length=100)
+    monto_usd: Decimal = Field(gt=0)
+    referencia: str = Field(default="", max_length=120)
+
+
+def _normalizar_pagos_estimados(
+    pagos: list[PagoEstimadoEntrada] | None,
+) -> tuple[list[dict[str, Any]], str]:
+    if not pagos:
+        return [], ""
+    lista: list[dict[str, Any]] = []
+    partes: list[str] = []
+    for p in pagos:
+        met = p.metodo.strip()
+        mto = _q2(p.monto_usd)
+        ref = (p.referencia or "").strip()
+        if not met or mto <= Decimal("0"):
+            continue
+        lista.append(
+            {
+                "instrumento_id": p.instrumento_id,
+                "metodo": met,
+                "monto_usd": float(mto),
+                "referencia": ref,
+            }
+        )
+        partes.append(f"{met} (${mto:.2f})")
+    resumen = " + ".join(partes)[:255]
+    return lista, resumen
+
+
 class PreNotaCrearEntrada(BaseModel):
     sucursal_destino_id: int
     cliente_nombre: str = Field(min_length=2, max_length=160)
@@ -43,7 +77,8 @@ class PreNotaCrearEntrada(BaseModel):
     cliente_telefono: str = Field(default="", max_length=40)
     modelo_ofrecido: str = Field(min_length=2, max_length=220)
     precio_ofrecido_usd: Decimal = Field(gt=0)
-    forma_pago_estimada: str = Field(default="", max_length=80)
+    forma_pago_estimada: str = Field(default="", max_length=255)
+    pagos_estimados: list[PagoEstimadoEntrada] = Field(default_factory=list)
     observaciones_online: str = Field(default="", max_length=1000)
     foto_cedula_base64: str | None = None
     foto_cedula_filename: str | None = Field(default="cedula.jpg", max_length=120)
@@ -56,7 +91,8 @@ class PreNotaEditarEntrada(BaseModel):
     cliente_telefono: str | None = Field(default=None, max_length=40)
     modelo_ofrecido_actual: str | None = Field(default=None, min_length=2, max_length=220)
     precio_ofrecido_actual_usd: Decimal | None = Field(default=None, gt=0)
-    forma_pago_estimada: str | None = Field(default=None, max_length=80)
+    forma_pago_estimada: str | None = Field(default=None, max_length=255)
+    pagos_estimados: list[PagoEstimadoEntrada] | None = None
     observaciones_online: str | None = Field(default=None, max_length=1000)
     motivo: str = Field(default="", max_length=400)
 
@@ -151,6 +187,8 @@ def crear_pre_nota(
     modelo_limpio = datos.modelo_ofrecido.strip()
     precio_q2 = _q2(datos.precio_ofrecido_usd)
     obs_limpia = (datos.observaciones_online or "").strip()
+    pagos_norm, resumen_pagos = _normalizar_pagos_estimados(datos.pagos_estimados)
+    forma_pago_final = resumen_pagos or (datos.forma_pago_estimada or "").strip()
     ahora = _ahora_utc()
 
     pn = PreNotaVenta(
@@ -168,7 +206,8 @@ def crear_pre_nota(
         # Oferta Vigente
         modelo_ofrecido_actual=modelo_limpio,
         precio_ofrecido_actual_usd=precio_q2,
-        forma_pago_estimada=(datos.forma_pago_estimada or "").strip(),
+        forma_pago_estimada=forma_pago_final,
+        pagos_estimados_json=json.dumps(pagos_norm, ensure_ascii=False),
         observaciones_online=obs_limpia,
         estado=EstadoPreNota.PENDIENTE.value,
         vence_en=ahora + timedelta(hours=HORAS_VIGENCIA_PRENOTA),
@@ -404,7 +443,16 @@ def editar_pre_nota_online(
             cambios.append(("precio_ofrecido_actual_usd", f"${_q2(pn.precio_ofrecido_actual_usd):.2f}", f"${nuevo_prec:.2f}"))
             pn.precio_ofrecido_actual_usd = nuevo_prec
 
-    if datos.forma_pago_estimada is not None:
+    if datos.pagos_estimados is not None:
+        pagos_norm, resumen_pagos = _normalizar_pagos_estimados(datos.pagos_estimados)
+        nuevo_json = json.dumps(pagos_norm, ensure_ascii=False)
+        if nuevo_json != (pn.pagos_estimados_json or "[]"):
+            cambios.append(("pagos_estimados", pn.forma_pago_estimada or "[]", resumen_pagos or "[]"))
+            pn.pagos_estimados_json = nuevo_json
+            if resumen_pagos:
+                pn.forma_pago_estimada = resumen_pagos
+
+    if datos.forma_pago_estimada is not None and datos.pagos_estimados is None:
         nueva_fp = datos.forma_pago_estimada.strip()
         if nueva_fp != (pn.forma_pago_estimada or ""):
             cambios.append(("forma_pago_estimada", pn.forma_pago_estimada or "", nueva_fp))

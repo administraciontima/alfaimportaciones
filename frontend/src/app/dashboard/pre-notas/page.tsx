@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   X,
   XCircle,
 } from "lucide-react";
@@ -49,6 +50,26 @@ interface HistorialItem {
   timestamp: string | null;
 }
 
+interface MetodoPosItem {
+  id: number;
+  nombre_pos: string;
+  moneda: string;
+}
+
+interface PagoEstimadoForm {
+  instrumento_id: string;
+  metodo: string;
+  monto_usd: string;
+  referencia: string;
+}
+
+interface PagoEstimadoPreNota {
+  instrumento_id: number | null;
+  metodo: string;
+  monto_usd: number;
+  referencia: string;
+}
+
 interface PreNotaItem {
   id: number;
   codigo: string;
@@ -67,6 +88,7 @@ interface PreNotaItem {
   modelo_ofrecido_actual: string;
   precio_ofrecido_actual_usd: number;
   forma_pago_estimada: string;
+  pagos_estimados?: PagoEstimadoPreNota[];
   observaciones_online: string;
   estado: string;
   vence_en: string | null;
@@ -118,6 +140,7 @@ export default function PaginaPreNotasVenta() {
   const [vista, setVista] = useState<"MIAS" | "AUDITORIA">("MIAS");
   const [sucursales, setSucursales] = useState<SucursalItem[]>([]);
   const [catalogo, setCatalogo] = useState<CatalogoModelo[]>([]);
+  const [metodosPos, setMetodosPos] = useState<MetodoPosItem[]>([]);
   const [misPreNotas, setMisPreNotas] = useState<PreNotaItem[]>([]);
   const [auditoriaItems, setAuditoriaItems] = useState<PreNotaItem[]>([]);
   const [kpisAud, setKpisAud] = useState({
@@ -142,6 +165,9 @@ export default function PaginaPreNotasVenta() {
   const [modeloOfrecido, setModeloOfrecido] = useState("");
   const [precioOfrecido, setPrecioOfrecido] = useState("");
   const [formaPagoEst, setFormaPagoEst] = useState("Efectivo USD / Zelle");
+  const [pagosEst, setPagosEst] = useState<PagoEstimadoForm[]>([
+    { instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" },
+  ]);
   const [observaciones, setObservaciones] = useState("");
   const [fotoFile, setFotoFile] = useState<File | null>(null);
   const [fotoPreview, setFotoPreview] = useState<string | null>(null);
@@ -161,11 +187,13 @@ export default function PaginaPreNotasVenta() {
     setCargando(true);
     setError(null);
     try {
-      const [sucs, cat, mias] = await Promise.all([
+      const [sucs, cat, mias, mets] = await Promise.all([
         solicitarApi<SucursalItem[]>("/api/sucursales"),
         solicitarApi<{ items: CatalogoModelo[] }>("/api/pre-notas/catalogo-disponible"),
         solicitarApi<{ items: PreNotaItem[] }>("/api/pre-notas/mias"),
+        solicitarApi<MetodoPosItem[]>("/api/pos/metodos-pago").catch(() => [] as MetodoPosItem[]),
       ]);
+      setMetodosPos(Array.isArray(mets) ? mets : []);
       const sucsActivas = (sucs || []).filter((s) => s.estado !== "CERRADA");
       setSucursales(sucsActivas);
       if (sucsActivas.length > 0 && !sucursalDestinoId) {
@@ -208,6 +236,15 @@ export default function PaginaPreNotasVenta() {
     setError(null);
     setMensaje(null);
     try {
+      const pagosValidos = pagosEst
+        .filter((p) => p.metodo.trim() && Number(p.monto_usd) > 0)
+        .map((p) => ({
+          instrumento_id: p.instrumento_id ? Number(p.instrumento_id) : null,
+          metodo: p.metodo.trim(),
+          monto_usd: Number(p.monto_usd),
+          referencia: p.referencia.trim(),
+        }));
+
       const creada = await solicitarApi<PreNotaItem>("/api/pre-notas", {
         method: "POST",
         body: JSON.stringify({
@@ -218,6 +255,7 @@ export default function PaginaPreNotasVenta() {
           modelo_ofrecido: modeloOfrecido.trim(),
           precio_ofrecido_usd: Number(precioOfrecido),
           forma_pago_estimada: formaPagoEst.trim(),
+          pagos_estimados: pagosValidos,
           observaciones_online: observaciones.trim(),
         }),
       });
@@ -242,6 +280,7 @@ export default function PaginaPreNotasVenta() {
       setClienteTelefono("");
       setModeloOfrecido("");
       setPrecioOfrecido("");
+      setPagosEst([{ instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" }]);
       setObservaciones("");
       setFotoFile(null);
       setFotoPreview(null);
@@ -472,7 +511,7 @@ export default function PaginaPreNotasVenta() {
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block font-bold text-slate-700 mb-1">Precio Ofrecido (USD) *</label>
                 <input
                   type="number"
@@ -485,15 +524,123 @@ export default function PaginaPreNotasVenta() {
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 tabular-nums"
                 />
               </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Forma de Pago Estimada</label>
-                <input
-                  type="text"
-                  value={formaPagoEst}
-                  onChange={(e) => setFormaPagoEst(e.target.value)}
-                  placeholder="Zelle / Efectivo / Cashea"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
+
+              {/* Multi-Pagos Estimados */}
+              <div className="sm:col-span-2 space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="flex items-center justify-between">
+                  <label className="font-bold text-slate-700">Multi-Pagos Estimados (se precargan en POS)</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPagosEst((prev) => [
+                        ...prev,
+                        { instrumento_id: "", metodo: "Zelle", monto_usd: "", referencia: "" },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] text-[11px] font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" /> Agregar pago
+                  </button>
+                </div>
+                {pagosEst.map((pg, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                    <select
+                      value={pg.instrumento_id ? `ID:${pg.instrumento_id}` : `TXT:${pg.metodo}`}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPagosEst((prev) =>
+                          prev.map((item, i) => {
+                            if (i !== idx) return item;
+                            if (val.startsWith("ID:")) {
+                              const idNum = val.slice(3);
+                              const found = metodosPos.find((m) => String(m.id) === idNum);
+                              return {
+                                ...item,
+                                instrumento_id: idNum,
+                                metodo: found ? found.nombre_pos : item.metodo,
+                              };
+                            }
+                            return { ...item, instrumento_id: "", metodo: val.slice(4) };
+                          })
+                        );
+                      }}
+                      className="col-span-5 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                    >
+                      {metodosPos.length > 0 && (
+                        <optgroup label="Métodos POS Activos">
+                          {metodosPos.map((m) => (
+                            <option key={m.id} value={`ID:${m.id}`}>
+                              {m.nombre_pos} ({m.moneda})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Generales">
+                        <option value="TXT:Efectivo USD">Efectivo USD</option>
+                        <option value="TXT:Zelle">Zelle</option>
+                        <option value="TXT:Binance USDT">Binance USDT</option>
+                        <option value="TXT:Pago Móvil Bs">Pago Móvil Bs</option>
+                        <option value="TXT:Cashea">Cashea</option>
+                        <option value="TXT:Parte de Pago">Parte de Pago</option>
+                      </optgroup>
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={pg.monto_usd}
+                      onChange={(e) =>
+                        setPagosEst((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, monto_usd: e.target.value } : item))
+                        )
+                      }
+                      placeholder="USD"
+                      className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      value={pg.referencia}
+                      onChange={(e) =>
+                        setPagosEst((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, referencia: e.target.value } : item))
+                        )
+                      }
+                      placeholder="Ref. (opc.)"
+                      className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={pagosEst.length <= 1}
+                      onClick={() => setPagosEst((prev) => prev.filter((_, i) => i !== idx))}
+                      className="col-span-1 p-1 text-slate-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                      title="Quitar fila"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {(() => {
+                  const sumaPagos = pagosEst.reduce((acc, p) => acc + (Number(p.monto_usd) || 0), 0);
+                  const prec = Number(precioOfrecido) || 0;
+                  const diff = Number((prec - sumaPagos).toFixed(2));
+                  if (sumaPagos <= 0) return null;
+                  return (
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200 tabular-nums">
+                      <span className="text-slate-600">
+                        Suma multi-pagos: <b>{fmtUsd(sumaPagos)}</b>
+                      </span>
+                      {prec > 0 && (
+                        <span className={Math.abs(diff) <= 0.01 ? "text-emerald-700 font-black" : "text-amber-700 font-bold"}>
+                          {Math.abs(diff) <= 0.01
+                            ? "Cuadrado con oferta"
+                            : diff > 0
+                              ? `Falta: ${fmtUsd(diff)}`
+                              : `Excede: ${fmtUsd(Math.abs(diff))}`}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <div className="sm:col-span-2">
                 <label className="block font-bold text-slate-700 mb-1">Foto de Cédula (Cámara o Galería)</label>
@@ -584,6 +731,15 @@ export default function PaginaPreNotasVenta() {
                         <td className="py-2.5 pr-2">
                           <div className="font-semibold text-slate-800">{pn.modelo_ofrecido_actual}</div>
                           <div className="font-black text-emerald-700">{fmtUsd(pn.precio_ofrecido_actual_usd)}</div>
+                          {pn.pagos_estimados && pn.pagos_estimados.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-0.5">
+                              {pn.pagos_estimados.map((pg, i) => (
+                                <span key={i} className="px-1.5 py-0.2 rounded bg-[#EDF3FA] text-[#003566] text-[10px] font-bold">
+                                  {pg.metodo}: {fmtUsd(pg.monto_usd)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 pr-2">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${badgeEstado(pn.estado)}`}>
