@@ -32,6 +32,52 @@ def listar_sucursales(
     return [SucursalSalida.model_validate(s) for s in sucursales]
 
 
+@enrutador.patch("/sucursales/{sucursal_id}", response_model=SucursalSalida)
+def actualizar_sucursal(
+    sucursal_id: int,
+    payload: dict,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> SucursalSalida:
+    """Actualiza el nombre o dirección de una sucursal (solo DIRECCION / ADMINISTRACION)."""
+    import json
+    from app.modelos_admin import AuditLog
+
+    suc = bd.query(Sucursal).filter(Sucursal.id == sucursal_id).first()
+    if suc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sucursal no encontrada.")
+
+    nombre_ant = suc.nombre
+    nuevo_nombre = str(payload.get("nombre") or "").strip()
+    if nuevo_nombre:
+        dup = (
+            bd.query(Sucursal)
+            .filter(Sucursal.nombre == nuevo_nombre, Sucursal.id != suc.id)
+            .first()
+        )
+        if dup is not None:
+            raise HTTPException(status_code=409, detail=f"Ya existe una sucursal llamada '{nuevo_nombre}'.")
+        suc.nombre = nuevo_nombre
+    if "direccion" in payload and payload.get("direccion") is not None:
+        suc.direccion = str(payload.get("direccion")).strip()
+
+    bd.add(
+        AuditLog(
+            usuario_id=usuario_actual.id,
+            usuario_nombre=usuario_actual.nombre,
+            rol=usuario_actual.rol,
+            modulo="CONFIGURACION",
+            accion="ACTUALIZAR_SUCURSAL",
+            entidad_id=str(suc.id),
+            datos_anteriores_json=json.dumps({"nombre": nombre_ant}, ensure_ascii=False),
+            datos_nuevos_json=json.dumps({"nombre": suc.nombre, "direccion": suc.direccion}, ensure_ascii=False),
+        )
+    )
+    bd.commit()
+    bd.refresh(suc)
+    return SucursalSalida.model_validate(suc)
+
+
 @enrutador.get("/usuarios/operativos")
 def listar_usuarios_operativos(
     _usuario: Usuario = Depends(obtener_usuario_actual),

@@ -36,13 +36,17 @@ SUCURSALES_INICIALES = [
 
 def ejecutar_semilla(bd: Session) -> None:
     """Crea de forma idempotente las 3 sucursales/almacenes de Alfa Importaciones y el usuario DIRECCION inicial."""
-    for datos in SUCURSALES_INICIALES:
-        existente = bd.query(Sucursal).filter(Sucursal.nombre == datos["nombre"]).first()
-        if existente is None:
+    if bd.query(Sucursal).count() == 0:
+        for datos in SUCURSALES_INICIALES:
             bd.add(Sucursal(**datos))
-    bd.flush()
+        bd.flush()
 
-    sucursal_central = bd.query(Sucursal).filter(Sucursal.nombre == "Local T38").first()
+    sucursal_central = (
+        bd.query(Sucursal)
+        .filter((Sucursal.nombre.ilike("%T38%")) | (Sucursal.nombre.ilike("%ALFA%")))
+        .order_by(Sucursal.id.asc())
+        .first()
+    ) or bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
 
     correo_admin = "direccion@alfaimportaciones.com"
     admin_existente = bd.query(Usuario).filter(Usuario.correo == correo_admin).first()
