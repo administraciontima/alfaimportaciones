@@ -433,7 +433,7 @@ export default function ModalCargaMasivaRecepcion({
                   >
                     <option value="">Ninguna</option>
                     {skusTab.filter((s) => s.categoria === "RAM").map((s) => (
-                      <option key={s.sku} value={s.sku}>{s.sku}</option>
+                      <option key={s.sku} value={s.sku}>{s.nombre} ({s.sku})</option>
                     ))}
                   </select>
                 </div>
@@ -446,7 +446,7 @@ export default function ModalCargaMasivaRecepcion({
                   >
                     <option value="">Ninguno</option>
                     {skusTab.filter((s) => s.categoria === "DISCO").map((s) => (
-                      <option key={s.sku} value={s.sku}>{s.sku}</option>
+                      <option key={s.sku} value={s.sku}>{s.nombre} ({s.sku})</option>
                     ))}
                   </select>
                 </div>
@@ -459,7 +459,7 @@ export default function ModalCargaMasivaRecepcion({
                   >
                     <option value="">Ninguno</option>
                     {skusTab.filter((s) => s.categoria === "CARGADOR").map((s) => (
-                      <option key={s.sku} value={s.sku}>{s.sku}</option>
+                      <option key={s.sku} value={s.sku}>{s.nombre} ({s.sku})</option>
                     ))}
                   </select>
                 </div>

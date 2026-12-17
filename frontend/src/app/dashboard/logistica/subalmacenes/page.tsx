@@ -126,6 +126,8 @@ export default function PaginaSubAlmacenesGuaparo() {
   const [equipos, setEquipos] = useState<EquipoSub[]>([]);
   const [donantes, setDonantes] = useState<EquipoSub[]>([]);
   const [modalCargaMasiva, setModalCargaMasiva] = useState(false);
+  const [filtroCatDesarme, setFiltroCatDesarme] = useState<string>("TODOS");
+  const [buscarCompDesarme, setBuscarCompDesarme] = useState<string>("");
   const [eqRegularizar, setEqRegularizar] = useState<EquipoSub | null>(null);
   const [serialRealInput, setSerialRealInput] = useState("");
   const [motivoRegularizar, setMotivoRegularizar] = useState("");
@@ -752,7 +754,7 @@ export default function PaginaSubAlmacenesGuaparo() {
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <form
             onSubmit={ejecutarDesarme}
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4"
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-black text-[#003566]">Recepción con Desarme Rápido (ALM-01)</h2>
@@ -791,26 +793,167 @@ export default function PaginaSubAlmacenesGuaparo() {
               </div>
             </div>
 
-            <div className="space-y-2">
-              <p className="text-xs font-bold text-slate-700">Componentes Extraídos hacia Sub-Almacén COMPONENTES (1.1.05):</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto p-2 rounded-xl border border-slate-200 bg-slate-50">
-                {tabulador.map((item) => {
-                  const sel = dSkus.includes(item.sku);
-                  return (
-                    <label
-                      key={item.id}
-                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer border ${
-                        sel ? "bg-[#EDF3FA] border-[#003566] text-[#003566] font-bold" : "bg-white border-slate-200"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <input type="checkbox" checked={sel} onChange={() => toggleSkuDesarme(item.sku)} />
-                        <span className="font-mono">{item.sku}</span>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-slate-700">
+                  Componentes Extraídos hacia Sub-Almacén COMPONENTES (1.1.05):
+                </p>
+                {dSkus.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#EDF3FA] text-[#003566] text-[11px] font-black">
+                    {dSkus.length} seleccionado{dSkus.length > 1 ? "s" : ""}
+                  </span>
+                )}
+              </div>
+
+              {/* Buscador + pestañas de categoría para identificar rápido cada componente */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {["TODOS", "RAM", "DISCO", "CARGADOR", "PANTALLA", "TECLADO"].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFiltroCatDesarme(cat)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border ${
+                      filtroCatDesarme === cat
+                        ? "bg-[#003566] text-white border-[#003566]"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {cat === "TODOS"
+                      ? "Todos"
+                      : cat === "DISCO"
+                        ? "Discos (SSD/HDD)"
+                        : cat === "CARGADOR"
+                          ? "Cargadores"
+                          : cat === "PANTALLA"
+                            ? "Pantallas"
+                            : cat === "TECLADO"
+                              ? "Teclados"
+                              : "RAM"}
+                  </button>
+                ))}
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={buscarCompDesarme}
+                    onChange={(e) => setBuscarCompDesarme(e.target.value)}
+                    placeholder="Buscar Dell, HP, DDR4, SSD 256, Tipo C..."
+                    className="w-full pl-8 pr-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Chips de seleccionados */}
+              {dSkus.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {dSkus.map((skuSel) => {
+                    const obj = tabulador.find((t) => t.sku === skuSel);
+                    return (
+                      <span
+                        key={skuSel}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EDF3FA] border border-[#003566]/30 text-[11px] font-bold text-[#003566]"
+                      >
+                        <span>{obj ? obj.nombre : skuSel}</span>
+                        <span className="font-mono text-[10px] opacity-75">({skuSel})</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleSkuDesarme(skuSel)}
+                          className="hover:text-red-600 cursor-pointer font-black"
+                        >
+                          ×
+                        </button>
                       </span>
-                      {esAdmin && <span className="tabular-nums">{fmtUsd(item.costo_usd)}</span>}
-                    </label>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Lista detallada agrupada por categoría con Nombre + SKU */}
+              <div className="max-h-64 overflow-y-auto p-2.5 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                {(() => {
+                  const q = buscarCompDesarme.trim().toLowerCase();
+                  const ordenCats = ["RAM", "DISCO", "CARGADOR", "PANTALLA", "TECLADO"];
+                  const filtrados = tabulador.filter((item) => {
+                    const catMatch =
+                      filtroCatDesarme === "TODOS" ||
+                      (item.categoria || "").toUpperCase() === filtroCatDesarme;
+                    const txtMatch =
+                      !q ||
+                      item.sku.toLowerCase().includes(q) ||
+                      item.nombre.toLowerCase().includes(q) ||
+                      (item.categoria || "").toLowerCase().includes(q);
+                    return catMatch && txtMatch;
+                  });
+                  if (filtrados.length === 0) {
+                    return (
+                      <p className="text-xs text-slate-400 text-center py-4">
+                        No hay componentes que coincidan con la búsqueda.
+                      </p>
+                    );
+                  }
+                  const catsPresentes = Array.from(
+                    new Set(filtrados.map((i) => (i.categoria || "OTROS").toUpperCase()))
+                  ).sort((a, b) => {
+                    const ia = ordenCats.indexOf(a);
+                    const ib = ordenCats.indexOf(b);
+                    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+                  });
+
+                  const tituloCat: Record<string, string> = {
+                    RAM: "Memorias RAM",
+                    DISCO: "Discos de Almacenamiento (SSD / HDD)",
+                    CARGADOR: "Cargadores (por Marca y Punta)",
+                    PANTALLA: "Pantallas",
+                    TECLADO: "Teclados",
+                  };
+
+                  return catsPresentes.map((cat) => (
+                    <div key={cat} className="space-y-1.5">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 px-1">
+                        {tituloCat[cat] || cat}
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {filtrados
+                          .filter((i) => (i.categoria || "OTROS").toUpperCase() === cat)
+                          .map((item) => {
+                            const sel = dSkus.includes(item.sku);
+                            return (
+                              <label
+                                key={item.id}
+                                className={`flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl text-xs cursor-pointer border transition-colors ${
+                                  sel
+                                    ? "bg-[#EDF3FA] border-[#003566] text-[#003566]"
+                                    : "bg-white border-slate-200 hover:border-slate-300"
+                                }`}
+                              >
+                                <span className="flex items-start gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    className="mt-0.5 shrink-0"
+                                    checked={sel}
+                                    onChange={() => toggleSkuDesarme(item.sku)}
+                                  />
+                                  <span className="min-w-0">
+                                    <span className="block font-bold text-slate-900 leading-tight">
+                                      {item.nombre}
+                                    </span>
+                                    <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-mono text-[10px] font-semibold">
+                                      {item.sku}
+                                    </span>
+                                  </span>
+                                </span>
+                                {esAdmin && (
+                                  <span className="tabular-nums font-black text-emerald-700 shrink-0">
+                                    {fmtUsd(item.costo_usd)}
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ));
+                })()}
               </div>
             </div>
 
