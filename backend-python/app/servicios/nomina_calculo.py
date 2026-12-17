@@ -167,10 +167,8 @@ def es_origen_lead(origen_venta: str | None) -> bool:
 def tasas_comision_defecto_por_rol(rol: str | None) -> tuple[Decimal, Decimal]:
     """Devuelve (comision_pasillo_pct, comision_leads_pct) por defecto según rol comercial de Alfa."""
     r = (rol or "").strip().upper()
-    if r in ("ENCARGADO_TIENDA", "ENCARGADO", "LIDER", "LIDER_VENTAS"):
+    if r in ("ENCARGADO_TIENDA", "ENCARGADO", "LIDER", "LIDER_VENTAS", "ASESORA"):
         return Decimal("5.00"), Decimal("8.00")
-    if r == "ASESORA":
-        return Decimal("1.00"), Decimal("8.00")
     return Decimal("0.00"), Decimal("0.00")
 
 

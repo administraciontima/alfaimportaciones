@@ -110,7 +110,7 @@ export default function ModalNuevoIngresoPersonal({
   const [cuentaBancaria, setCuentaBancaria] = useState("");
   const [esquemaComision, setEsquemaComision] = useState("");
   const [porcentajeComision, setPorcentajeComision] = useState("");
-  const [comisionPasilloPct, setComisionPasilloPct] = useState("1");
+  const [comisionPasilloPct, setComisionPasilloPct] = useState("5");
   const [comisionLeadsPct, setComisionLeadsPct] = useState("8");
   const [comisionLiderazgoPct, setComisionLiderazgoPct] = useState("0");
   const [metaMensual, setMetaMensual] = useState("0");
@@ -157,7 +157,7 @@ export default function ModalNuevoIngresoPersonal({
         : ""
     );
     const rolInit = (d?.rol || "ASESORA").toUpperCase();
-    const defPasillo = ["ENCARGADO_TIENDA", "LIDER", "LIDER_VENTAS"].includes(rolInit) ? "5" : rolInit === "ASESORA" ? "1" : "0";
+    const defPasillo = ["ASESORA", "ENCARGADO_TIENDA", "LIDER", "LIDER_VENTAS"].includes(rolInit) ? "5" : "0";
     const defLeads = ["ASESORA", "ENCARGADO_TIENDA", "LIDER", "LIDER_VENTAS"].includes(rolInit) ? "8" : "0";
     setComisionPasilloPct(
       d?.comision_pasillo_pct !== undefined && d?.comision_pasillo_pct !== null

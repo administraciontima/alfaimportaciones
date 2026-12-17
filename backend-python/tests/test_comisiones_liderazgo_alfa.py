@@ -47,7 +47,7 @@ def test_reglas_comisiones_liderazgo_y_excel_alfa() -> None:
             )
             assert r_as.status_code == 201, r_as.text
             as_data = r_as.json()
-            assert float(as_data["comision_pasillo_pct"]) == 1.0
+            assert float(as_data["comision_pasillo_pct"]) == 5.0
             assert float(as_data["comision_leads_pct"]) == 8.0
             asesor_id = as_data["id"]
 
@@ -164,9 +164,9 @@ def test_reglas_comisiones_liderazgo_y_excel_alfa() -> None:
             assert r_rep.status_code == 200, r_rep.text
             por_p = {p["personal_id"]: p for p in r_rep.json()["por_persona"]}
 
-            assert por_p[asesor_id]["comision_pasillo_usd"] == 1.0
+            assert por_p[asesor_id]["comision_pasillo_usd"] == 5.0
             assert por_p[asesor_id]["comision_lead_usd"] == 8.0
-            assert por_p[asesor_id]["total_comision_usd"] == 9.0
+            assert por_p[asesor_id]["total_comision_usd"] == 13.0
 
             assert por_p[mb_id]["comision_pasillo_usd"] == 5.0
             assert por_p[mb_id]["comision_lead_usd"] == 8.0
