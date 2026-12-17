@@ -1,0 +1,311 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import uuid
+
+from fastapi.testclient import TestClient
+
+from app.base_datos import SesionLocal
+from app.main import app
+from app.modelos import ModalidadPersonal, RolUsuario, Sucursal, Usuario
+from app.modelos_finanzas import InstrumentoFinanciero
+from app.modelos_logistica import Equipo, EstadoEquipo, SubAlmacenGuaparo
+from app.modelos_prenotas import PreNotaVenta
+from app.seguridad import generar_hash_clave
+
+
+def _login(client: TestClient, usuario: str, clave: str) -> dict[str, str]:
+    r = client.post("/api/auth/login", json={"usuario": usuario, "clave": clave})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    tok = data.get("access_token") or data.get("token_acceso")
+    return {"Authorization": f"Bearer {tok}"}
+
+
+def _verificar_balance_cuadrado(client: TestClient, headers: dict[str, str]) -> None:
+    rb = client.get("/api/contabilidad/balance-general", headers=headers)
+    assert rb.status_code == 200, rb.text
+    bal = rb.json()
+    act = Decimal(str(bal["activos"]["total_usd"]))
+    pas = Decimal(str(bal["pasivos"]["total_usd"]))
+    pat = Decimal(str(bal["patrimonio"]["total_usd"]))
+    assert abs(act - (pas + pat)) <= Decimal("0.01"), f"Balance descuadrado: Act={act}, Pas+Pat={pas + pat}"
+
+
+def test_flujo_completo_prenotas_online_48h_pos_comision_y_rbac() -> None:
+    suf = uuid.uuid4().hex[:6].upper()
+    with TestClient(app) as client:
+        hdr_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+
+        # 1. Preparar usuarios de prueba (Asesor Online, Líder de Ventas, Director) + equipo físico LISTO + instrumento POS
+        bd = SesionLocal()
+        try:
+            tienda = (
+                bd.query(Sucursal)
+                .filter(Sucursal.nombre.ilike("%Local%"))
+                .order_by(Sucursal.id.asc())
+                .first()
+            ) or bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+            assert tienda is not None
+
+            u_asesora = Usuario(
+                nombre=f"Asesora Online {suf}",
+                usuario=f"asesora_on_{suf.lower()}",
+                correo=f"asesora_on_{suf.lower()}@alfa.test",
+                clave_hash=generar_hash_clave("Clave123!"),
+                rol=RolUsuario.ASESORA.value,
+                modalidad=ModalidadPersonal.ONLINE.value,
+                sucursal_id=tienda.id,
+                tiene_acceso=True,
+                activo=True,
+                debe_cambiar_clave=False,
+                comision_pasillo_pct=Decimal("1.00"),
+                comision_leads_pct=Decimal("8.00"),
+            )
+            u_lider = Usuario(
+                nombre=f"Lider Ventas {suf}",
+                usuario=f"lider_v_{suf.lower()}",
+                correo=f"lider_v_{suf.lower()}@alfa.test",
+                clave_hash=generar_hash_clave("Clave123!"),
+                rol=RolUsuario.LIDER_VENTAS.value,
+                modalidad=ModalidadPersonal.PRESENCIAL.value,
+                sucursal_id=tienda.id,
+                tiene_acceso=True,
+                activo=True,
+                debe_cambiar_clave=False,
+            )
+            u_director = Usuario(
+                nombre=f"Director {suf}",
+                usuario=f"director_{suf.lower()}",
+                correo=f"director_{suf.lower()}@alfa.test",
+                clave_hash=generar_hash_clave("Clave123!"),
+                rol=RolUsuario.DIRECTOR.value,
+                modalidad=ModalidadPersonal.PRESENCIAL.value,
+                sucursal_id=tienda.id,
+                tiene_acceso=True,
+                activo=True,
+                debe_cambiar_clave=False,
+            )
+            bd.add_all([u_asesora, u_lider, u_director])
+            bd.flush()
+
+            eq_fisico = Equipo(
+                serial=f"PN-SN-{suf}",
+                marca="Dell",
+                modelo="Latitude 5420",
+                procesador="Intel Core i5 11va",
+                configuracion="16GB RAM / 256GB SSD",
+                ubicacion_id=tienda.id,
+                sub_almacen=SubAlmacenGuaparo.PRODUCTO_TERMINADO.value,
+                estado=EstadoEquipo.LISTO.value,
+                costo_compra_usd=Decimal("200.00"),
+                primer_costo_usd=Decimal("200.00"),
+                costo_base_usd=Decimal("200.00"),
+                costo_final_usd=Decimal("200.00"),
+                precio_promo_usd=Decimal("360.00"),
+            )
+            bd.add(eq_fisico)
+            bd.flush()
+
+            inst_pos = (
+                bd.query(InstrumentoFinanciero)
+                .filter(
+                    InstrumentoFinanciero.activo.is_(True),
+                    InstrumentoFinanciero.visible_en_pos.is_(True),
+                    InstrumentoFinanciero.moneda == "USD",
+                    InstrumentoFinanciero.tipo_instrumento != "PARTE_PAGO",
+                )
+                .order_by(InstrumentoFinanciero.id.asc())
+                .first()
+            )
+            if inst_pos is None:
+                inst_pos = (
+                    bd.query(InstrumentoFinanciero)
+                    .filter(InstrumentoFinanciero.activo.is_(True), InstrumentoFinanciero.moneda == "USD")
+                    .first()
+                )
+                assert inst_pos is not None
+                inst_pos.visible_en_pos = True
+                inst_pos.sedes_permitidas_pos = None
+                inst_pos.requiere_referencia = False
+                inst_pos.requiere_titular = False
+                inst_pos.requiere_orden_cashea = False
+            else:
+                inst_pos.sedes_permitidas_pos = None
+                inst_pos.requiere_referencia = False
+                inst_pos.requiere_titular = False
+                inst_pos.requiere_orden_cashea = False
+
+            bd.commit()
+            tienda_id = tienda.id
+            asesora_id = u_asesora.id
+            asesora_user = u_asesora.usuario
+            lider_user = u_lider.usuario
+            director_user = u_director.usuario
+            eq_id = eq_fisico.id
+            inst_id = inst_pos.id
+        finally:
+            bd.close()
+
+        hdr_asesora = _login(client, asesora_user, "Clave123!")
+        hdr_lider = _login(client, lider_user, "Clave123!")
+        hdr_director = _login(client, director_user, "Clave123!")
+
+        # 2. Catálogo online disponible NO expone costos ni márgenes
+        r_cat = client.get("/api/pre-notas/catalogo-disponible", headers=hdr_asesora)
+        assert r_cat.status_code == 200, r_cat.text
+        for item_c in r_cat.json()["items"]:
+            assert "costo" not in str(item_c).lower()
+
+        # 3. Asesora Online crea Pre-Nota y sube foto de cédula
+        r_cr = client.post(
+            "/api/pre-notas",
+            headers=hdr_asesora,
+            json={
+                "sucursal_destino_id": tienda_id,
+                "cliente_nombre": f"Cliente Lead {suf}",
+                "cliente_cedula": f"V-2099{suf[:4]}",
+                "cliente_telefono": "04141234567",
+                "modelo_ofrecido": "Lenovo ThinkPad T495",
+                "precio_ofrecido_usd": 325.00,
+                "forma_pago_estimada": "Zelle",
+                "observaciones_online": "Retira hoy en la tarde",
+            },
+        )
+        assert r_cr.status_code == 201, r_cr.text
+        pn = r_cr.json()
+        pn_id = pn["id"]
+        assert pn["codigo"].startswith("PN-")
+        assert pn["estado"] == "PENDIENTE"
+        assert pn["modelo_ofrecido_original"] == "Lenovo ThinkPad T495"
+        assert pn["precio_ofrecido_original_usd"] == 325.0
+
+        # Subir foto de cédula (multipart)
+        r_foto = client.post(
+            f"/api/pre-notas/{pn_id}/foto-cedula",
+            headers=hdr_asesora,
+            files={"archivo": ("cedula.jpg", b"\xff\xd8\xff\xe0FAKEJPEGDATA", "image/jpeg")},
+        )
+        assert r_foto.status_code == 200, r_foto.text
+        assert r_foto.json()["tiene_foto_cedula"] is True
+        assert r_foto.json()["foto_cedula_firmada_url"] is not None
+
+        # 4. Edición por Asesora Online: oferta original permanece intacta y se audita en pre_nota_historial
+        r_ed = client.patch(
+            f"/api/pre-notas/{pn_id}",
+            headers=hdr_asesora,
+            json={
+                "modelo_ofrecido_actual": "Lenovo ThinkPad T495 16GB",
+                "precio_ofrecido_actual_usd": 340.00,
+                "motivo": "Cliente pidió upgrade a 16GB",
+            },
+        )
+        assert r_ed.status_code == 200, r_ed.text
+        pn_ed = r_ed.json()
+        assert pn_ed["modelo_ofrecido_original"] == "Lenovo ThinkPad T495"
+        assert pn_ed["precio_ofrecido_original_usd"] == 325.0
+        assert pn_ed["modelo_ofrecido_actual"] == "Lenovo ThinkPad T495 16GB"
+        assert pn_ed["precio_ofrecido_actual_usd"] == 340.0
+        assert any(h["evento"] == "EDICION_ONLINE" for h in pn_ed["historial"])
+
+        # 5. Simular vencimiento > 48 horas -> rechazo 422 en POS y registro VENCIMIENTO_AUTO_48H
+        bd = SesionLocal()
+        try:
+            pn_db = bd.query(PreNotaVenta).filter(PreNotaVenta.id == pn_id).first()
+            assert pn_db is not None
+            pn_db.vence_en = datetime.now(timezone.utc) - timedelta(hours=2)
+            bd.commit()
+        finally:
+            bd.close()
+
+        r_vta_venc = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": tienda_id,
+                "pre_nota_id": pn_id,
+                "motivo_cambio_tienda": "Cambio a Dell 5420",
+                "items": [{"equipo_id": eq_id, "cantidad": 1}],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 360.00}],
+            },
+        )
+        assert r_vta_venc.status_code == 422, r_vta_venc.text
+        assert "venció automáticamente" in r_vta_venc.json()["detail"].lower()
+
+        # Verificar evento VENCIMIENTO_AUTO_48H
+        r_hist1 = client.get(f"/api/pre-notas/{pn_id}/historial", headers=hdr_lider)
+        assert r_hist1.status_code == 200
+        assert r_hist1.json()["estado"] == "VENCIDA"
+        assert any(h["evento"] == "VENCIMIENTO_AUTO_48H" for h in r_hist1.json()["historial"])
+
+        # 6. Permisos: Asesora NO puede ver auditoría global ni reactivar vigencia (403)
+        assert client.get("/api/pre-notas/auditoria", headers=hdr_asesora).status_code == 403
+        assert (
+            client.patch(
+                f"/api/pre-notas/{pn_id}/vigencia",
+                headers=hdr_asesora,
+                json={"accion": "REACTIVAR", "motivo": "Intento no autorizado"},
+            ).status_code
+            == 403
+        )
+
+        # Líder de Ventas reactiva (+48h) manualmente
+        r_react = client.patch(
+            f"/api/pre-notas/{pn_id}/vigencia",
+            headers=hdr_lider,
+            json={"accion": "REACTIVAR", "motivo": "Cliente confirmó llegada hoy"},
+        )
+        assert r_react.status_code == 200, r_react.text
+        assert r_react.json()["estado"] == "PENDIENTE"
+        assert any(h["evento"] == "REACTIVACION_MANUAL" for h in r_react.json()["historial"])
+
+        # 7. En POS: si cambia de modelo y NO envía motivo_cambio_tienda -> 422
+        r_sin_mot = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": tienda_id,
+                "pre_nota_id": pn_id,
+                "items": [{"equipo_id": eq_id, "cantidad": 1}],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 360.00}],
+            },
+        )
+        assert r_sin_mot.status_code == 422, r_sin_mot.text
+
+        # 8. Cierre exitoso en tienda colocando Serial real + motivo_cambio_tienda
+        r_vta = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": tienda_id,
+                "pre_nota_id": pn_id,
+                "motivo_cambio_tienda": "Cliente prefirió Dell Latitude 5420 en tienda",
+                "sin_cargador": True,
+                "motivo_sin_cargador": "Prueba Pre-Nota",
+                "items": [{"equipo_id": eq_id, "cantidad": 1}],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 360.00}],
+            },
+        )
+        assert r_vta.status_code == 201, r_vta.text
+        vta = r_vta.json()
+        # Atribución automática de Lead (8%) al asesor online
+        assert vta["origen_venta"] == "LEAD"
+        assert vta["asesor_id"] == asesora_id
+
+        _verificar_balance_cuadrado(client, hdr_admin)
+
+        # 9. Verificar auditoría global para LIDER_VENTAS, ADMIN y DIRECTOR
+        for hdr_sup in (hdr_lider, hdr_admin, hdr_director):
+            r_aud = client.get(
+                "/api/pre-notas/auditoria",
+                headers=hdr_sup,
+                params={"solo_con_diferencias": "true"},
+            )
+            assert r_aud.status_code == 200, r_aud.text
+            encontrada = next((x for x in r_aud.json()["items"] if x["id"] == pn_id), None)
+            assert encontrada is not None
+            assert encontrada["estado"] == "COMPLETADA"
+            assert encontrada["tiene_diferencia_vs_prenota"] is True
+            assert encontrada["venta_id"] == vta["id"]
+            assert any(h["evento"] == "COMPLETADA_EN_TIENDA" for h in encontrada["historial"])

@@ -1,0 +1,530 @@
+from __future__ import annotations
+
+import base64
+from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
+
+from app.base_datos import obtener_bd
+from app.modelos import Sucursal, Usuario
+from app.modelos_finanzas import Venta, VentaDetalle
+from app.modelos_logistica import Equipo, EstadoEquipo
+from app.modelos_prenotas import EstadoPreNota, PreNotaVenta
+from app.seguridad import obtener_usuario_actual, requerir_roles
+from app.servicios.prenotas_servicio import (
+    HORAS_VIGENCIA_PRENOTA,
+    ROLES_AUDITORIA_PRENOTAS,
+    ROLES_OPERATIVOS_PRENOTAS,
+    _ahora_utc,
+    generar_codigo_prenota,
+    registrar_historial_prenota,
+    serializar_prenota,
+    vencer_prenotas_expiradas_en_lote,
+    verificar_y_vencer_prenota,
+)
+from app.servicios.supabase_storage import subir_foto_cedula
+
+enrutador = APIRouter(prefix="/api/pre-notas", tags=["Pre-Notas de Venta (Online -> Tienda)"])
+
+
+def _q2(val: Decimal | float | int | str | None) -> Decimal:
+    return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+class PreNotaCrearEntrada(BaseModel):
+    sucursal_destino_id: int
+    cliente_nombre: str = Field(min_length=2, max_length=160)
+    cliente_cedula: str = Field(min_length=4, max_length=40)
+    cliente_telefono: str = Field(default="", max_length=40)
+    modelo_ofrecido: str = Field(min_length=2, max_length=220)
+    precio_ofrecido_usd: Decimal = Field(gt=0)
+    forma_pago_estimada: str = Field(default="", max_length=80)
+    observaciones_online: str = Field(default="", max_length=1000)
+    foto_cedula_base64: str | None = None
+    foto_cedula_filename: str | None = Field(default="cedula.jpg", max_length=120)
+    foto_cedula_content_type: str | None = Field(default="image/jpeg", max_length=60)
+
+
+class PreNotaEditarEntrada(BaseModel):
+    sucursal_destino_id: int | None = None
+    cliente_nombre: str | None = Field(default=None, min_length=2, max_length=160)
+    cliente_telefono: str | None = Field(default=None, max_length=40)
+    modelo_ofrecido_actual: str | None = Field(default=None, min_length=2, max_length=220)
+    precio_ofrecido_actual_usd: Decimal | None = Field(default=None, gt=0)
+    forma_pago_estimada: str | None = Field(default=None, max_length=80)
+    observaciones_online: str | None = Field(default=None, max_length=1000)
+    motivo: str = Field(default="", max_length=400)
+
+
+class PreNotaVigenciaEntrada(BaseModel):
+    accion: Literal["VENCER", "CANCELAR", "REACTIVAR"]
+    motivo: str = Field(min_length=3, max_length=500)
+
+
+@enrutador.get("/catalogo-disponible")
+def obtener_catalogo_disponible_online(
+    buscar: str | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Catálogo disponible para Asesores Online:
+    SOLO Marca, Modelo, Specs y Precio de Lista/Promo (NUNCA costos ni márgenes).
+    """
+    q = bd.query(Equipo).filter(
+        Equipo.estado.in_([EstadoEquipo.LISTO.value, "DISPONIBLE"]),
+    )
+    if buscar and buscar.strip():
+        term = f"%{buscar.strip()}%"
+        q = q.filter(
+            or_(
+                Equipo.marca.ilike(term),
+                Equipo.modelo.ilike(term),
+                Equipo.procesador.ilike(term),
+                Equipo.configuracion.ilike(term),
+            )
+        )
+    equipos = q.order_by(Equipo.marca.asc(), Equipo.modelo.asc()).all()
+
+    agrupado: dict[tuple[str, str, str, str, float], dict[str, Any]] = {}
+    for eq in equipos:
+        precio = float(_q2(eq.precio_promo_usd or eq.precio_tabulador_usd or 0))
+        clave = (
+            (eq.marca or "").strip(),
+            (eq.modelo or "").strip(),
+            (eq.procesador or "").strip(),
+            (eq.configuracion or "").strip(),
+            precio,
+        )
+        if clave not in agrupado:
+            agrupado[clave] = {
+                "marca": clave[0],
+                "modelo": clave[1],
+                "etiqueta": f"{clave[0]} {clave[1]}".strip(),
+                "procesador": clave[2],
+                "configuracion": clave[3],
+                "precio_lista_usd": precio,
+                "stock_disponible": 0,
+            }
+        agrupado[clave]["stock_disponible"] += 1
+
+    items = sorted(agrupado.values(), key=lambda x: (-x["stock_disponible"], x["etiqueta"]))
+    return {"total_modelos": len(items), "items": items}
+
+
+@enrutador.post("", status_code=status.HTTP_201_CREATED)
+def crear_pre_nota(
+    datos: PreNotaCrearEntrada,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Crea una Pre-Nota congelando la oferta original (snapshot inmutable) con vigencia de 48 horas."""
+    suc = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_destino_id).first()
+    if suc is None:
+        raise HTTPException(status_code=404, detail="Sucursal destino no encontrada.")
+
+    codigo = generar_codigo_prenota(bd)
+    foto_ref: str | None = None
+    if datos.foto_cedula_base64 and datos.foto_cedula_base64.strip():
+        raw_b64 = datos.foto_cedula_base64.strip()
+        ct = datos.foto_cedula_content_type or "image/jpeg"
+        if raw_b64.startswith("data:") and "," in raw_b64:
+            header_p, raw_b64 = raw_b64.split(",", 1)
+            if ":" in header_p and ";" in header_p:
+                ct = header_p.split(":", 1)[1].split(";", 1)[0]
+        try:
+            contenido = base64.b64decode(raw_b64)
+            foto_ref = subir_foto_cedula(
+                contenido,
+                filename=datos.foto_cedula_filename or "cedula.jpg",
+                content_type=ct,
+                codigo_prenota=codigo,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Foto de cédula inválida: {exc}")
+
+    modelo_limpio = datos.modelo_ofrecido.strip()
+    precio_q2 = _q2(datos.precio_ofrecido_usd)
+    obs_limpia = (datos.observaciones_online or "").strip()
+    ahora = _ahora_utc()
+
+    pn = PreNotaVenta(
+        codigo=codigo,
+        asesor_online_id=usuario.id,
+        sucursal_destino_id=suc.id,
+        cliente_nombre=datos.cliente_nombre.strip(),
+        cliente_cedula=datos.cliente_cedula.strip().upper(),
+        cliente_telefono=(datos.cliente_telefono or "").strip(),
+        foto_cedula_url=foto_ref,
+        # Snapshot Inmutable
+        modelo_ofrecido_original=modelo_limpio,
+        precio_ofrecido_original_usd=precio_q2,
+        observaciones_online_original=obs_limpia,
+        # Oferta Vigente
+        modelo_ofrecido_actual=modelo_limpio,
+        precio_ofrecido_actual_usd=precio_q2,
+        forma_pago_estimada=(datos.forma_pago_estimada or "").strip(),
+        observaciones_online=obs_limpia,
+        estado=EstadoPreNota.PENDIENTE.value,
+        vence_en=ahora + timedelta(hours=HORAS_VIGENCIA_PRENOTA),
+    )
+    bd.add(pn)
+    bd.flush()
+
+    registrar_historial_prenota(
+        bd,
+        pre_nota_id=pn.id,
+        evento="CREACION",
+        usuario=usuario,
+        campo_modificado="oferta_original",
+        valor_anterior=None,
+        valor_nuevo=f"{modelo_limpio} · ${precio_q2:.2f} · Tienda {suc.nombre}",
+        motivo=obs_limpia or "Pre-Nota creada por asesor online",
+    )
+    bd.commit()
+    pn_full = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pn.id)
+        .first()
+    )
+    return serializar_prenota(pn_full, incluir_historial=True)
+
+
+@enrutador.post("/{pre_nota_id}/foto-cedula")
+async def subir_foto_cedula_endpoint(
+    pre_nota_id: int,
+    archivo: UploadFile = File(...),
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Sube o actualiza la foto de cédula del cliente al bucket privado cedulas-clientes."""
+    pn = bd.query(PreNotaVenta).filter(PreNotaVenta.id == pre_nota_id).first()
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="Solo el asesor creador o supervisión pueden adjuntar la foto.")
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        raise HTTPException(status_code=422, detail="Solo se puede subir foto mientras la Pre-Nota está PENDIENTE.")
+
+    contenido = await archivo.read()
+    try:
+        ref = subir_foto_cedula(
+            contenido,
+            filename=archivo.filename or "cedula.jpg",
+            content_type=archivo.content_type or "image/jpeg",
+            codigo_prenota=pn.codigo,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    pn.foto_cedula_url = ref
+    registrar_historial_prenota(
+        bd,
+        pre_nota_id=pn.id,
+        evento="EDICION_ONLINE",
+        usuario=usuario,
+        campo_modificado="foto_cedula_url",
+        valor_anterior="sin_foto" if not pn.foto_cedula_url else "foto_previa",
+        valor_nuevo="foto_cargada",
+        motivo="Foto de cédula cargada en bucket privado",
+    )
+    bd.commit()
+    bd.refresh(pn)
+    return serializar_prenota(pn)
+
+
+@enrutador.get("/mias")
+def listar_mis_prenotas(
+    estado: str | None = Query(default=None),
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve únicamente las Pre-Notas creadas por el asesor autenticado."""
+    vencer_prenotas_expiradas_en_lote(bd)
+    q = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.asesor_tienda),
+            joinedload(PreNotaVenta.sucursal_destino),
+        )
+        .filter(PreNotaVenta.asesor_online_id == usuario.id)
+    )
+    if estado and estado.strip():
+        q = q.filter(PreNotaVenta.estado == estado.strip().upper())
+    lista = q.order_by(PreNotaVenta.id.desc()).limit(200).all()
+    return {
+        "total": len(lista),
+        "items": [serializar_prenota(pn) for pn in lista],
+    }
+
+
+@enrutador.get("/activas-pos")
+def listar_prenotas_activas_pos(
+    buscar: str | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve Pre-Notas PENDIENTE (no vencidas) para cargar en Nueva Venta (POS)."""
+    vencer_prenotas_expiradas_en_lote(bd)
+    q = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+        )
+        .filter(PreNotaVenta.estado == EstadoPreNota.PENDIENTE.value)
+    )
+    if sucursal_id is not None:
+        q = q.filter(PreNotaVenta.sucursal_destino_id == sucursal_id)
+    if buscar and buscar.strip():
+        term = f"%{buscar.strip()}%"
+        q = q.filter(
+            or_(
+                PreNotaVenta.codigo.ilike(term),
+                PreNotaVenta.cliente_nombre.ilike(term),
+                PreNotaVenta.cliente_cedula.ilike(term),
+                PreNotaVenta.modelo_ofrecido_actual.ilike(term),
+            )
+        )
+    lista = q.order_by(PreNotaVenta.id.desc()).limit(100).all()
+    return {
+        "total": len(lista),
+        "items": [serializar_prenota(pn) for pn in lista],
+    }
+
+
+@enrutador.get("/auditoria")
+def auditoria_global_prenotas(
+    estado: str | None = Query(default=None),
+    solo_con_diferencias: bool = Query(default=False),
+    asesor_online_id: int | None = Query(default=None),
+    buscar: str | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_AUDITORIA_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Panel de Auditoría Global (SOLO LIDER_VENTAS / LIDER / ADMINISTRACION / DIRECCION / DIRECTOR).
+    Asesores y Encargados reciben 403 Forbidden.
+    """
+    vencer_prenotas_expiradas_en_lote(bd)
+    q = bd.query(PreNotaVenta).options(
+        joinedload(PreNotaVenta.asesor_online),
+        joinedload(PreNotaVenta.asesor_tienda),
+        joinedload(PreNotaVenta.sucursal_destino),
+        joinedload(PreNotaVenta.venta).joinedload(Venta.detalles).joinedload(VentaDetalle.equipo),
+        joinedload(PreNotaVenta.historial),
+    )
+    if estado and estado.strip():
+        q = q.filter(PreNotaVenta.estado == estado.strip().upper())
+    if solo_con_diferencias:
+        q = q.filter(PreNotaVenta.tiene_diferencia_vs_prenota.is_(True))
+    if asesor_online_id is not None:
+        q = q.filter(PreNotaVenta.asesor_online_id == asesor_online_id)
+    if buscar and buscar.strip():
+        term = f"%{buscar.strip()}%"
+        q = q.filter(
+            or_(
+                PreNotaVenta.codigo.ilike(term),
+                PreNotaVenta.cliente_nombre.ilike(term),
+                PreNotaVenta.cliente_cedula.ilike(term),
+                PreNotaVenta.modelo_ofrecido_actual.ilike(term),
+            )
+        )
+    lista = q.order_by(PreNotaVenta.id.desc()).limit(300).all()
+    items = [serializar_prenota(pn, incluir_historial=True, incluir_comparativa_venta=True) for pn in lista]
+    return {
+        "total": len(items),
+        "kpis": {
+            "pendientes": sum(1 for x in items if x["estado"] == EstadoPreNota.PENDIENTE.value),
+            "completadas": sum(1 for x in items if x["estado"] == EstadoPreNota.COMPLETADA.value),
+            "vencidas": sum(1 for x in items if x["estado"] == EstadoPreNota.VENCIDA.value),
+            "con_diferencias": sum(1 for x in items if x["tiene_diferencia_vs_prenota"]),
+        },
+        "items": items,
+    }
+
+
+@enrutador.put("/{pre_nota_id}")
+@enrutador.patch("/{pre_nota_id}")
+def editar_pre_nota_online(
+    pre_nota_id: int,
+    datos: PreNotaEditarEntrada,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Edita la oferta vigente de una Pre-Nota PENDIENTE sin alterar jamás el snapshot original.
+    Registra cada campo modificado en pre_nota_historial.
+    """
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="Solo puedes editar tus propias Pre-Notas.")
+
+    if verificar_y_vencer_prenota(bd, pn):
+        bd.commit()
+        raise HTTPException(status_code=422, detail="La Pre-Nota ya venció (48h) y no puede editarse.")
+
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        raise HTTPException(status_code=422, detail=f"La Pre-Nota está en estado '{pn.estado}' y no puede editarse.")
+
+    cambios: list[tuple[str, str, str]] = []
+    if datos.modelo_ofrecido_actual is not None:
+        nuevo_mod = datos.modelo_ofrecido_actual.strip()
+        if nuevo_mod != pn.modelo_ofrecido_actual:
+            cambios.append(("modelo_ofrecido_actual", pn.modelo_ofrecido_actual, nuevo_mod))
+            pn.modelo_ofrecido_actual = nuevo_mod
+
+    if datos.precio_ofrecido_actual_usd is not None:
+        nuevo_prec = _q2(datos.precio_ofrecido_actual_usd)
+        if nuevo_prec != _q2(pn.precio_ofrecido_actual_usd):
+            cambios.append(("precio_ofrecido_actual_usd", f"${_q2(pn.precio_ofrecido_actual_usd):.2f}", f"${nuevo_prec:.2f}"))
+            pn.precio_ofrecido_actual_usd = nuevo_prec
+
+    if datos.forma_pago_estimada is not None:
+        nueva_fp = datos.forma_pago_estimada.strip()
+        if nueva_fp != (pn.forma_pago_estimada or ""):
+            cambios.append(("forma_pago_estimada", pn.forma_pago_estimada or "", nueva_fp))
+            pn.forma_pago_estimada = nueva_fp
+
+    if datos.observaciones_online is not None:
+        nueva_obs = datos.observaciones_online.strip()
+        if nueva_obs != (pn.observaciones_online or ""):
+            cambios.append(("observaciones_online", pn.observaciones_online or "", nueva_obs))
+            pn.observaciones_online = nueva_obs
+
+    if datos.sucursal_destino_id is not None and datos.sucursal_destino_id != pn.sucursal_destino_id:
+        suc = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_destino_id).first()
+        if suc is None:
+            raise HTTPException(status_code=404, detail="Sucursal destino no encontrada.")
+        cambios.append(("sucursal_destino_id", str(pn.sucursal_destino_id), str(suc.id)))
+        pn.sucursal_destino_id = suc.id
+
+    if datos.cliente_nombre is not None and datos.cliente_nombre.strip() != pn.cliente_nombre:
+        cambios.append(("cliente_nombre", pn.cliente_nombre, datos.cliente_nombre.strip()))
+        pn.cliente_nombre = datos.cliente_nombre.strip()
+
+    if datos.cliente_telefono is not None and datos.cliente_telefono.strip() != pn.cliente_telefono:
+        cambios.append(("cliente_telefono", pn.cliente_telefono, datos.cliente_telefono.strip()))
+        pn.cliente_telefono = datos.cliente_telefono.strip()
+
+    for campo, v_ant, v_new in cambios:
+        registrar_historial_prenota(
+            bd,
+            pre_nota_id=pn.id,
+            evento="EDICION_ONLINE",
+            usuario=usuario,
+            campo_modificado=campo,
+            valor_anterior=v_ant,
+            valor_nuevo=v_new,
+            motivo=datos.motivo.strip() or "Actualización de oferta por asesor online",
+        )
+
+    bd.commit()
+    bd.refresh(pn)
+    return serializar_prenota(pn, incluir_historial=True)
+
+
+@enrutador.patch("/{pre_nota_id}/vigencia")
+def controlar_vigencia_manual(
+    pre_nota_id: int,
+    datos: PreNotaVigenciaEntrada,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_AUDITORIA_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Control Manual de Vigencia (SOLO LIDER_VENTAS / LIDER / ADMINISTRACION / DIRECCION / DIRECTOR):
+    - VENCER / CANCELAR antes de las 48h
+    - REACTIVAR (+48h desde ahora)
+    """
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.estado == EstadoPreNota.COMPLETADA.value:
+        raise HTTPException(status_code=422, detail="No se puede modificar la vigencia de una Pre-Nota ya COMPLETADA.")
+
+    estado_ant = pn.estado
+    if datos.accion == "VENCER":
+        pn.estado = EstadoPreNota.VENCIDA.value
+        evento = "VENCIMIENTO_MANUAL"
+    elif datos.accion == "CANCELAR":
+        pn.estado = EstadoPreNota.CANCELADA.value
+        evento = "VENCIMIENTO_MANUAL"
+    else:  # REACTIVAR
+        pn.estado = EstadoPreNota.PENDIENTE.value
+        pn.vence_en = _ahora_utc() + timedelta(hours=HORAS_VIGENCIA_PRENOTA)
+        evento = "REACTIVACION_MANUAL"
+
+    registrar_historial_prenota(
+        bd,
+        pre_nota_id=pn.id,
+        evento=evento,
+        usuario=usuario,
+        campo_modificado="estado",
+        valor_anterior=estado_ant,
+        valor_nuevo=pn.estado,
+        motivo=datos.motivo.strip(),
+    )
+    bd.commit()
+    bd.refresh(pn)
+    return serializar_prenota(pn, incluir_historial=True)
+
+
+@enrutador.get("/{pre_nota_id}/historial")
+def obtener_historial_prenota(
+    pre_nota_id: int,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Devuelve el detalle completo + historial inmutable de responsabilidad de una Pre-Nota."""
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.asesor_tienda),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.venta).joinedload(Venta.detalles).joinedload(VentaDetalle.equipo),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="No tienes permiso para ver el historial de esta Pre-Nota.")
+    verificar_y_vencer_prenota(bd, pn)
+    bd.commit()
+    return serializar_prenota(pn, incluir_historial=True, incluir_comparativa_venta=True)

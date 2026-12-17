@@ -317,6 +317,12 @@ export default function DisenoDashboard({
           visible: tieneMod("historial_ventas", true),
         },
         {
+          href: "/dashboard/pre-notas",
+          etiqueta: "Pre-Notas Online",
+          icono: <ClipboardList className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("ventas_pos", true) || tieneMod("cotizaciones", true) || tieneMod("panel_lider", false),
+        },
+        {
           href: "/dashboard/cotizaciones",
           etiqueta: "Cotizaciones",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,

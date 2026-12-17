@@ -1,0 +1,982 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Clock,
+  Edit3,
+  Eye,
+  FileText,
+  History,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  X,
+  XCircle,
+} from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
+import { ErrorApi, URL_BASE_API, obtenerToken, solicitarApi } from "@/servicios/api";
+
+interface SucursalItem {
+  id: number;
+  nombre: string;
+  estado?: string;
+}
+
+interface CatalogoModelo {
+  marca: string;
+  modelo: string;
+  etiqueta: string;
+  procesador: string;
+  configuracion: string;
+  precio_lista_usd: number;
+  stock_disponible: number;
+}
+
+interface HistorialItem {
+  id: number;
+  evento: string;
+  usuario_nombre: string;
+  rol: string;
+  campo_modificado: string | null;
+  valor_anterior: string | null;
+  valor_nuevo: string | null;
+  motivo: string | null;
+  timestamp: string | null;
+}
+
+interface PreNotaItem {
+  id: number;
+  codigo: string;
+  asesor_online_id: number;
+  asesor_online_nombre: string;
+  sucursal_destino_id: number;
+  sucursal_destino_nombre: string;
+  cliente_nombre: string;
+  cliente_cedula: string;
+  cliente_telefono: string;
+  tiene_foto_cedula: boolean;
+  foto_cedula_firmada_url: string | null;
+  modelo_ofrecido_original: string;
+  precio_ofrecido_original_usd: number;
+  observaciones_online_original: string;
+  modelo_ofrecido_actual: string;
+  precio_ofrecido_actual_usd: number;
+  forma_pago_estimada: string;
+  observaciones_online: string;
+  estado: string;
+  vence_en: string | null;
+  segundos_restantes: number;
+  venta_id: number | null;
+  asesor_tienda_nombre: string | null;
+  motivo_cambio_tienda: string | null;
+  tiene_diferencia_vs_prenota: boolean;
+  hubo_edicion_online: boolean;
+  created_at: string | null;
+  venta_final?: {
+    venta_id: number;
+    numero_venta: string;
+    fecha: string | null;
+    origen_venta: string;
+    total_promo_usd: number;
+    equipos: { serial: string; modelo: string; precio_promo_usd: number }[];
+  };
+  historial?: HistorialItem[];
+}
+
+const fmtUsd = (v: number | null | undefined) =>
+  v === null || v === undefined
+    ? "—"
+    : `$${Number(v).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+
+const fmtRestante = (seg: number) => {
+  if (seg <= 0) return "Vencida";
+  const h = Math.floor(seg / 3600);
+  const m = Math.floor((seg % 3600) / 60);
+  return `${h}h ${m}m`;
+};
+
+const ROLES_AUDITORIA = new Set([
+  "DIRECCION",
+  "ADMINISTRACION",
+  "DIRECTOR",
+  "LIDER_VENTAS",
+  "LIDER",
+]);
+
+export default function PaginaPreNotasVenta() {
+  const { usuario } = usarSesion();
+  const puedeAuditar = usuario ? ROLES_AUDITORIA.has(usuario.rol) : false;
+
+  const [vista, setVista] = useState<"MIAS" | "AUDITORIA">("MIAS");
+  const [sucursales, setSucursales] = useState<SucursalItem[]>([]);
+  const [catalogo, setCatalogo] = useState<CatalogoModelo[]>([]);
+  const [misPreNotas, setMisPreNotas] = useState<PreNotaItem[]>([]);
+  const [auditoriaItems, setAuditoriaItems] = useState<PreNotaItem[]>([]);
+  const [kpisAud, setKpisAud] = useState({
+    pendientes: 0,
+    completadas: 0,
+    vencidas: 0,
+    con_diferencias: 0,
+  });
+
+  const [filtroEstado, setFiltroEstado] = useState("");
+  const [soloDiferencias, setSoloDiferencias] = useState(false);
+  const [buscarAud, setBuscarAud] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [mensaje, setMensaje] = useState<string | null>(null);
+
+  // Formulario nueva Pre-Nota
+  const [clienteNombre, setClienteNombre] = useState("");
+  const [clienteCedula, setClienteCedula] = useState("");
+  const [clienteTelefono, setClienteTelefono] = useState("");
+  const [sucursalDestinoId, setSucursalDestinoId] = useState<number>(0);
+  const [modeloOfrecido, setModeloOfrecido] = useState("");
+  const [precioOfrecido, setPrecioOfrecido] = useState("");
+  const [formaPagoEst, setFormaPagoEst] = useState("Efectivo USD / Zelle");
+  const [observaciones, setObservaciones] = useState("");
+  const [fotoFile, setFotoFile] = useState<File | null>(null);
+  const [fotoPreview, setFotoPreview] = useState<string | null>(null);
+  const [creando, setCreando] = useState(false);
+
+  // Modales
+  const [pnEditar, setPnEditar] = useState<PreNotaItem | null>(null);
+  const [edModelo, setEdModelo] = useState("");
+  const [edPrecio, setEdPrecio] = useState("");
+  const [edObs, setEdObs] = useState("");
+  const [edMotivo, setEdMotivo] = useState("");
+
+  const [pnHistorial, setPnHistorial] = useState<PreNotaItem | null>(null);
+  const [fotoAmpliada, setFotoAmpliada] = useState<{ url: string; titulo: string } | null>(null);
+
+  const cargarTodo = useCallback(async () => {
+    setCargando(true);
+    setError(null);
+    try {
+      const [sucs, cat, mias] = await Promise.all([
+        solicitarApi<SucursalItem[]>("/api/sucursales"),
+        solicitarApi<{ items: CatalogoModelo[] }>("/api/pre-notas/catalogo-disponible"),
+        solicitarApi<{ items: PreNotaItem[] }>("/api/pre-notas/mias"),
+      ]);
+      const sucsActivas = (sucs || []).filter((s) => s.estado !== "CERRADA");
+      setSucursales(sucsActivas);
+      if (sucsActivas.length > 0 && !sucursalDestinoId) {
+        const tienda = sucsActivas.find((s) => s.nombre.toLowerCase().includes("local")) || sucsActivas[0];
+        setSucursalDestinoId(tienda.id);
+      }
+      setCatalogo(cat.items || []);
+      setMisPreNotas(mias.items || []);
+
+      if (puedeAuditar) {
+        const params = new URLSearchParams();
+        if (filtroEstado) params.set("estado", filtroEstado);
+        if (soloDiferencias) params.set("solo_con_diferencias", "true");
+        if (buscarAud.trim()) params.set("buscar", buscarAud.trim());
+        const aud = await solicitarApi<{
+          kpis: { pendientes: number; completadas: number; vencidas: number; con_diferencias: number };
+          items: PreNotaItem[];
+        }>(`/api/pre-notas/auditoria${params.toString() ? `?${params.toString()}` : ""}`);
+        setAuditoriaItems(aud.items || []);
+        setKpisAud(aud.kpis || { pendientes: 0, completadas: 0, vencidas: 0, con_diferencias: 0 });
+      }
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "Error cargando Pre-Notas.");
+    } finally {
+      setCargando(false);
+    }
+  }, [puedeAuditar, filtroEstado, soloDiferencias, buscarAud, sucursalDestinoId]);
+
+  useEffect(() => {
+    void cargarTodo();
+  }, [cargarTodo]);
+
+  const manejarCrearPreNota = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sucursalDestinoId) {
+      setError("Selecciona la tienda destino.");
+      return;
+    }
+    setCreando(true);
+    setError(null);
+    setMensaje(null);
+    try {
+      const creada = await solicitarApi<PreNotaItem>("/api/pre-notas", {
+        method: "POST",
+        body: JSON.stringify({
+          sucursal_destino_id: Number(sucursalDestinoId),
+          cliente_nombre: clienteNombre.trim(),
+          cliente_cedula: clienteCedula.trim(),
+          cliente_telefono: clienteTelefono.trim(),
+          modelo_ofrecido: modeloOfrecido.trim(),
+          precio_ofrecido_usd: Number(precioOfrecido),
+          forma_pago_estimada: formaPagoEst.trim(),
+          observaciones_online: observaciones.trim(),
+        }),
+      });
+
+      if (fotoFile) {
+        const token = obtenerToken();
+        const fd = new FormData();
+        fd.append("archivo", fotoFile);
+        const rFoto = await fetch(`${URL_BASE_API}/api/pre-notas/${creada.id}/foto-cedula`, {
+          method: "POST",
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: fd,
+        });
+        if (!rFoto.ok) {
+          setError("Pre-Nota creada, pero hubo un problema subiendo la foto de cédula.");
+        }
+      }
+
+      setMensaje(`Pre-Nota ${creada.codigo} creada (vigente por 48 horas).`);
+      setClienteNombre("");
+      setClienteCedula("");
+      setClienteTelefono("");
+      setModeloOfrecido("");
+      setPrecioOfrecido("");
+      setObservaciones("");
+      setFotoFile(null);
+      setFotoPreview(null);
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo crear la Pre-Nota.");
+    } finally {
+      setCreando(false);
+    }
+  };
+
+  const abrirEditar = (pn: PreNotaItem) => {
+    setPnEditar(pn);
+    setEdModelo(pn.modelo_ofrecido_actual);
+    setEdPrecio(String(pn.precio_ofrecido_actual_usd));
+    setEdObs(pn.observaciones_online || "");
+    setEdMotivo("");
+  };
+
+  const guardarEdicion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pnEditar) return;
+    setError(null);
+    try {
+      await solicitarApi(`/api/pre-notas/${pnEditar.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          modelo_ofrecido_actual: edModelo.trim(),
+          precio_ofrecido_actual_usd: Number(edPrecio),
+          observaciones_online: edObs.trim(),
+          motivo: edMotivo.trim(),
+        }),
+      });
+      setMensaje(`Pre-Nota ${pnEditar.codigo} actualizada (oferta original intacta en historial).`);
+      setPnEditar(null);
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo actualizar la Pre-Nota.");
+    }
+  };
+
+  const cambiarVigencia = async (pn: PreNotaItem, accion: "VENCER" | "REACTIVAR") => {
+    const label = accion === "VENCER" ? "vencer manualmente" : "reactivar (+48h)";
+    const motivo = window.prompt(`Motivo obligatorio para ${label} la Pre-Nota ${pn.codigo}:`, "");
+    if (!motivo || motivo.trim().length < 3) return;
+    setError(null);
+    try {
+      await solicitarApi(`/api/pre-notas/${pn.id}/vigencia`, {
+        method: "PATCH",
+        body: JSON.stringify({ accion, motivo: motivo.trim() }),
+      });
+      setMensaje(`Pre-Nota ${pn.codigo}: ${accion === "VENCER" ? "vencida manualmente" : "reactivada por +48 horas"}.`);
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "Error cambiando vigencia.");
+    }
+  };
+
+  const abrirHistorial = async (id: number) => {
+    try {
+      const det = await solicitarApi<PreNotaItem>(`/api/pre-notas/${id}/historial`);
+      setPnHistorial(det);
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo cargar el historial.");
+    }
+  };
+
+  const badgeEstado = (est: string) => {
+    if (est === "PENDIENTE") return "bg-amber-100 text-amber-900";
+    if (est === "COMPLETADA") return "bg-emerald-100 text-emerald-900";
+    if (est === "VENCIDA") return "bg-red-100 text-red-800";
+    return "bg-slate-200 text-slate-700";
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EDF3FA] text-[#003566] text-xs font-bold">
+            <FileText className="w-3.5 h-3.5" /> Leads Online → Tienda Física · Vigencia 48h
+          </span>
+          <h1 className="text-2xl font-black text-[#000814] mt-1">
+            Pre-Notas de Venta
+          </h1>
+          <p className="text-sm text-slate-500">
+            Reserva la oferta online con foto de cédula y trazabilidad inmutable hasta el cierre con Serial real en tienda.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setVista("MIAS")}
+              className={`px-3.5 py-1.5 rounded-lg cursor-pointer ${
+                vista === "MIAS" ? "bg-[#003566] text-white" : "text-slate-600"
+              }`}
+            >
+              Mis Pre-Notas
+            </button>
+            {puedeAuditar && (
+              <button
+                type="button"
+                onClick={() => setVista("AUDITORIA")}
+                className={`px-3.5 py-1.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 ${
+                  vista === "AUDITORIA" ? "bg-[#003566] text-white" : "text-slate-600"
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" /> Auditoría Global
+                {kpisAud.con_diferencias > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px]">
+                    {kpisAud.con_diferencias}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void cargarTodo()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${cargando ? "animate-spin" : ""}`} /> Actualizar
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="font-bold">×</button>
+        </div>
+      )}
+      {mensaje && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between">
+          <span>{mensaje}</span>
+          <button onClick={() => setMensaje(null)} className="font-bold">×</button>
+        </div>
+      )}
+
+      {vista === "MIAS" ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Formulario creación rápida */}
+          <form
+            onSubmit={manejarCrearPreNota}
+            className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm"
+          >
+            <h2 className="text-sm font-black text-[#000814] flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[#003566]" /> Nueva Pre-Nota Online (48h)
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Nombre del Cliente *</label>
+                <input
+                  type="text"
+                  required
+                  value={clienteNombre}
+                  onChange={(e) => setClienteNombre(e.target.value)}
+                  placeholder="Ej. María González"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Cédula / RIF *</label>
+                <input
+                  type="text"
+                  required
+                  value={clienteCedula}
+                  onChange={(e) => setClienteCedula(e.target.value)}
+                  placeholder="V-20123456"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 uppercase"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Teléfono WhatsApp</label>
+                <input
+                  type="text"
+                  value={clienteTelefono}
+                  onChange={(e) => setClienteTelefono(e.target.value)}
+                  placeholder="0414-1234567"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Tienda Destino *</label>
+                <select
+                  required
+                  value={sucursalDestinoId}
+                  onChange={(e) => setSucursalDestinoId(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                >
+                  {sucursales.map((s) => (
+                    <option key={s.id} value={s.id}>{s.nombre}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Seleccionar Modelo Disponible (opcional)</label>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const idx = Number(e.target.value);
+                    const m = catalogo[idx];
+                    if (m) {
+                      setModeloOfrecido(`${m.etiqueta}${m.configuracion ? ` (${m.configuracion})` : ""}`);
+                      if (m.precio_lista_usd > 0) setPrecioOfrecido(String(m.precio_lista_usd));
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50"
+                >
+                  <option value="">— Elegir del inventario disponible ({catalogo.length} modelos) —</option>
+                  {catalogo.map((m, idx) => (
+                    <option key={idx} value={idx}>
+                      {m.etiqueta} · {m.configuracion || m.procesador} · {fmtUsd(m.precio_lista_usd)} ({m.stock_disponible} disp.)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Modelo Ofrecido *</label>
+                <input
+                  type="text"
+                  required
+                  value={modeloOfrecido}
+                  onChange={(e) => setModeloOfrecido(e.target.value)}
+                  placeholder="Ej. Lenovo ThinkPad T495 Ryzen 5 16GB/256GB"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Precio Ofrecido (USD) *</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  step="0.01"
+                  value={precioOfrecido}
+                  onChange={(e) => setPrecioOfrecido(e.target.value)}
+                  placeholder="325.00"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Forma de Pago Estimada</label>
+                <input
+                  type="text"
+                  value={formaPagoEst}
+                  onChange={(e) => setFormaPagoEst(e.target.value)}
+                  placeholder="Zelle / Efectivo / Cashea"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Foto de Cédula (Cámara o Galería)</label>
+                <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#003566] cursor-pointer bg-slate-50 text-slate-700 font-semibold">
+                  <Camera className="w-4 h-4 text-[#003566]" />
+                  <span>{fotoFile ? fotoFile.name : "Subir foto de cédula del cliente"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setFotoFile(f);
+                      if (f) {
+                        const reader = new FileReader();
+                        reader.onload = () => setFotoPreview(String(reader.result || ""));
+                        reader.readAsDataURL(f);
+                      } else {
+                        setFotoPreview(null);
+                      }
+                    }}
+                  />
+                </label>
+                {fotoPreview && (
+                  <img
+                    src={fotoPreview}
+                    alt="Vista previa cédula"
+                    className="mt-2 h-24 rounded-lg border border-slate-200 object-cover"
+                  />
+                )}
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Observaciones Online</label>
+                <textarea
+                  rows={2}
+                  value={observaciones}
+                  onChange={(e) => setObservaciones(e.target.value)}
+                  placeholder="Ej. Cliente retira hoy a las 3pm, se ofreció mouse de cortesía"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={creando}
+              className="w-full py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              {creando ? "Creando Pre-Nota..." : "Crear Pre-Nota (Vigente 48 Horas)"}
+            </button>
+          </form>
+
+          {/* Tabla de Mis Pre-Notas */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+            <h2 className="text-sm font-black text-[#000814]">
+              Mis Pre-Notas ({misPreNotas.length})
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500 uppercase">
+                    <th className="py-2 pr-2">Código</th>
+                    <th className="py-2 pr-2">Cliente</th>
+                    <th className="py-2 pr-2">Oferta Vigente</th>
+                    <th className="py-2 pr-2">Estado / 48h</th>
+                    <th className="py-2 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 tabular-nums">
+                  {misPreNotas.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        Aún no has creado Pre-Notas.
+                      </td>
+                    </tr>
+                  ) : (
+                    misPreNotas.map((pn) => (
+                      <tr key={pn.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 pr-2 font-mono font-bold text-[#003566]">
+                          <div>{pn.codigo}</div>
+                          <div className="text-[10px] font-sans text-slate-400">{pn.sucursal_destino_nombre}</div>
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <div className="font-bold text-slate-900">{pn.cliente_nombre}</div>
+                          <div className="text-[11px] text-slate-500">{pn.cliente_cedula}</div>
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <div className="font-semibold text-slate-800">{pn.modelo_ofrecido_actual}</div>
+                          <div className="font-black text-emerald-700">{fmtUsd(pn.precio_ofrecido_actual_usd)}</div>
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${badgeEstado(pn.estado)}`}>
+                            {pn.estado}
+                          </span>
+                          {pn.estado === "PENDIENTE" && (
+                            <div className="text-[10px] text-amber-700 font-semibold flex items-center gap-1 mt-0.5">
+                              <Clock className="w-3 h-3" /> {fmtRestante(pn.segundos_restantes)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            {pn.foto_cedula_firmada_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFotoAmpliada({
+                                    url: pn.foto_cedula_firmada_url!,
+                                    titulo: `Cédula ${pn.cliente_nombre} (${pn.cliente_cedula})`,
+                                  })
+                                }
+                                className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                title="Ver foto de cédula"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {pn.estado === "PENDIENTE" && (
+                              <button
+                                type="button"
+                                onClick={() => abrirEditar(pn)}
+                                className="px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] font-bold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" /> Editar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void abrirHistorial(pn.id)}
+                              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                              title="Ver historial"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Panel de Auditoría Global (LIDER_VENTAS / ADMIN / DIRECTOR) */
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-4 rounded-2xl bg-white border border-slate-200">
+              <p className="text-[11px] font-bold text-slate-500 uppercase">Pendientes (48h)</p>
+              <p className="text-2xl font-black text-amber-700 tabular-nums">{kpisAud.pendientes}</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-white border border-slate-200">
+              <p className="text-[11px] font-bold text-slate-500 uppercase">Completadas en Tienda</p>
+              <p className="text-2xl font-black text-emerald-700 tabular-nums">{kpisAud.completadas}</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-white border border-slate-200">
+              <p className="text-[11px] font-bold text-slate-500 uppercase">Vencidas</p>
+              <p className="text-2xl font-black text-slate-700 tabular-nums">{kpisAud.vencidas}</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-red-50 border border-red-200">
+              <p className="text-[11px] font-bold text-red-700 uppercase">Con Diferencias</p>
+              <p className="text-2xl font-black text-red-800 tabular-nums">{kpisAud.con_diferencias}</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={buscarAud}
+                  onChange={(e) => setBuscarAud(e.target.value)}
+                  placeholder="Buscar por código PN-, cliente, cédula o modelo..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <select
+                value={filtroEstado}
+                onChange={(e) => setFiltroEstado(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 bg-white"
+              >
+                <option value="">Todos los estados</option>
+                <option value="PENDIENTE">Pendientes</option>
+                <option value="COMPLETADA">Completadas</option>
+                <option value="VENCIDA">Vencidas</option>
+                <option value="CANCELADA">Canceladas</option>
+              </select>
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-red-200 bg-red-50/70 text-red-800 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={soloDiferencias}
+                  onChange={(e) => setSoloDiferencias(e.target.checked)}
+                />
+                Solo Con Diferencias
+              </label>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500 uppercase">
+                    <th className="py-2 pr-2">Pre-Nota / Asesor</th>
+                    <th className="py-2 pr-2">Cliente</th>
+                    <th className="py-2 pr-2">Original vs. Vigente</th>
+                    <th className="py-2 pr-2">Estado</th>
+                    <th className="py-2 text-right">Control / Auditoría</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 tabular-nums">
+                  {auditoriaItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        Sin Pre-Notas para los filtros seleccionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    auditoriaItems.map((pn) => (
+                      <tr key={pn.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 pr-2">
+                          <div className="font-mono font-bold text-[#003566]">{pn.codigo}</div>
+                          <div className="text-[11px] text-slate-600">{pn.asesor_online_nombre}</div>
+                          <div className="text-[10px] text-slate-400">{pn.sucursal_destino_nombre}</div>
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <div className="font-bold text-slate-900">{pn.cliente_nombre}</div>
+                          <div className="text-[11px] text-slate-500">{pn.cliente_cedula}</div>
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <div className="text-[11px] text-slate-500">
+                            Orig: {pn.modelo_ofrecido_original} ({fmtUsd(pn.precio_ofrecido_original_usd)})
+                          </div>
+                          <div className="font-bold text-slate-900">
+                            Actual: {pn.modelo_ofrecido_actual} ({fmtUsd(pn.precio_ofrecido_actual_usd)})
+                          </div>
+                          {pn.tiene_diferencia_vs_prenota && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-black">
+                              <AlertTriangle className="w-3 h-3" /> DIFERENCIA VS PRE-NOTA
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${badgeEstado(pn.estado)}`}>
+                            {pn.estado}
+                          </span>
+                          {pn.estado === "PENDIENTE" && (
+                            <div className="text-[10px] text-amber-700 font-semibold mt-0.5">
+                              {fmtRestante(pn.segundos_restantes)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                            {pn.foto_cedula_firmada_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFotoAmpliada({
+                                    url: pn.foto_cedula_firmada_url!,
+                                    titulo: `Cédula ${pn.cliente_nombre} (${pn.cliente_cedula})`,
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" /> Cédula
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void abrirHistorial(pn.id)}
+                              className="px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] font-bold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <History className="w-3 h-3" /> Historial
+                            </button>
+                            {pn.estado === "PENDIENTE" && (
+                              <button
+                                type="button"
+                                onClick={() => void cambiarVigencia(pn, "VENCER")}
+                                className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <XCircle className="w-3 h-3" /> Vencer ahora
+                              </button>
+                            )}
+                            {(pn.estado === "VENCIDA" || pn.estado === "CANCELADA") && (
+                              <button
+                                type="button"
+                                onClick={() => void cambiarVigencia(pn, "REACTIVAR")}
+                                className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <RotateCcw className="w-3 h-3" /> Reactivar +48h
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Editar Pre-Nota Online */}
+      {pnEditar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={guardarEdicion} className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-black text-[#000814]">Editar {pnEditar.codigo}</h3>
+              <button type="button" onClick={() => setPnEditar(null)} className="text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+              La oferta original ({pnEditar.modelo_ofrecido_original} · {fmtUsd(pnEditar.precio_ofrecido_original_usd)}) permanece intacta en auditoría.
+            </p>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Modelo Actual *</label>
+                <input
+                  type="text"
+                  required
+                  value={edModelo}
+                  onChange={(e) => setEdModelo(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Precio Actual (USD) *</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  step="0.01"
+                  value={edPrecio}
+                  onChange={(e) => setEdPrecio(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Observaciones</label>
+                <textarea
+                  rows={2}
+                  value={edObs}
+                  onChange={(e) => setEdObs(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Motivo del cambio</label>
+                <input
+                  type="text"
+                  value={edMotivo}
+                  onChange={(e) => setEdMotivo(e.target.value)}
+                  placeholder="Ej. Cliente pidió upgrade a 16GB RAM"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setPnEditar(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">
+                Cancelar
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#003566] text-white text-xs font-bold cursor-pointer">
+                Guardar Cambios
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Historial Inmutable de Responsabilidad */}
+      {pnHistorial && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-[#000814]">
+                  Historial de Responsabilidad — {pnHistorial.codigo}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Cliente: <b>{pnHistorial.cliente_nombre}</b> ({pnHistorial.cliente_cedula}) · Asesor Online: <b>{pnHistorial.asesor_online_nombre}</b>
+                </p>
+              </div>
+              <button type="button" onClick={() => setPnHistorial(null)} className="text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Comparativa 3 columnas */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[10px] font-black text-slate-500 uppercase">1. Oferta Original Online (Inmutable)</p>
+                <p className="font-bold text-slate-900 mt-1">{pnHistorial.modelo_ofrecido_original}</p>
+                <p className="font-black text-[#003566] tabular-nums">{fmtUsd(pnHistorial.precio_ofrecido_original_usd)}</p>
+                {pnHistorial.observaciones_online_original && (
+                  <p className="text-[11px] text-slate-500 mt-1">{pnHistorial.observaciones_online_original}</p>
+                )}
+              </div>
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200">
+                <p className="text-[10px] font-black text-[#003566] uppercase">2. Oferta Vigente / Editada</p>
+                <p className="font-bold text-slate-900 mt-1">{pnHistorial.modelo_ofrecido_actual}</p>
+                <p className="font-black text-[#003566] tabular-nums">{fmtUsd(pnHistorial.precio_ofrecido_actual_usd)}</p>
+                {pnHistorial.observaciones_online && (
+                  <p className="text-[11px] text-slate-600 mt-1">{pnHistorial.observaciones_online}</p>
+                )}
+              </div>
+              <div className={`p-3 rounded-xl border ${pnHistorial.tiene_diferencia_vs_prenota ? "bg-red-50 border-red-200" : "bg-emerald-50 border-emerald-200"}`}>
+                <p className="text-[10px] font-black uppercase text-slate-600">3. Venta Final en Tienda</p>
+                {pnHistorial.venta_final ? (
+                  <>
+                    <p className="font-bold text-slate-900 mt-1">
+                      Nota {pnHistorial.venta_final.numero_venta} ({pnHistorial.venta_final.origen_venta})
+                    </p>
+                    <p className="font-black text-emerald-800 tabular-nums">{fmtUsd(pnHistorial.venta_final.total_promo_usd)}</p>
+                    {pnHistorial.venta_final.equipos.map((e, i) => (
+                      <p key={i} className="text-[11px] font-mono text-slate-700 mt-0.5">
+                        {e.modelo} · S/N: {e.serial}
+                      </p>
+                    ))}
+                    {pnHistorial.motivo_cambio_tienda && (
+                      <p className="text-[11px] text-red-700 font-semibold mt-1">
+                        Motivo tienda: {pnHistorial.motivo_cambio_tienda}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-slate-500 mt-1">Aún sin facturar en tienda ({pnHistorial.estado}).</p>
+                )}
+              </div>
+            </div>
+
+            {/* Línea de tiempo inmutable */}
+            <div className="space-y-2">
+              <p className="text-xs font-black text-slate-700">Línea de Tiempo Inmutable</p>
+              {(pnHistorial.historial || []).map((h) => (
+                <div key={h.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-xs flex items-start justify-between gap-3">
+                  <div>
+                    <span className="px-2 py-0.5 rounded-full bg-[#EDF3FA] text-[#003566] font-black text-[10px]">
+                      {h.evento}
+                    </span>
+                    <span className="ml-2 text-[11px] font-semibold text-slate-600">
+                      {h.usuario_nombre} ({h.rol})
+                    </span>
+                    {h.campo_modificado && (
+                      <p className="mt-1 text-slate-800">
+                        <b>{h.campo_modificado}:</b>{" "}
+                        {h.valor_anterior ? <span className="line-through text-slate-400 mr-1">{h.valor_anterior}</span> : null}
+                        <span className="font-bold text-[#003566]">{h.valor_nuevo}</span>
+                      </p>
+                    )}
+                    {h.motivo && <p className="text-[11px] text-slate-500 mt-0.5">Motivo: {h.motivo}</p>}
+                  </div>
+                  <span className="text-[10px] text-slate-400 shrink-0">
+                    {h.timestamp ? new Date(h.timestamp).toLocaleString("es-VE") : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Foto de Cédula Ampliada */}
+      {fotoAmpliada && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setFotoAmpliada(null)}
+        >
+          <div className="bg-white rounded-2xl p-4 max-w-xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-black text-[#000814]">{fotoAmpliada.titulo}</h4>
+              <button type="button" onClick={() => setFotoAmpliada(null)} className="text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img src={fotoAmpliada.url} alt={fotoAmpliada.titulo} className="w-full max-h-[70vh] object-contain rounded-xl border" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

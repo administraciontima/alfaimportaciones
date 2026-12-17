@@ -102,7 +102,7 @@ def test_1_director_solo_lectura_y_compartir_credenciales(entorno):
     assert reset.status_code == 200, reset.text
     clave_temp = reset.json()["clave_temporal"]
     assert reset.json()["debe_cambiar_clave"] is True
-    assert reset.json()["url_app"] == "https://alfa-admin-web.vercel.app"
+    assert reset.json()["url_app"] == "https://alfa-admin-web-kappa.vercel.app"
 
     # Director inicia sesión con la clave temporal -> bloqueado hasta cambiar clave
     headers_dir = _login(client, "socio@alfaimportaciones.com", clave_temp)

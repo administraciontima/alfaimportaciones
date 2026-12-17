@@ -76,6 +76,8 @@ class VentaCrearEntrada(BaseModel):
     motivo_sin_cargador: str = Field(default="", max_length=255)
     nota: str = Field(default="", max_length=1000)
     cotizacion_id: int | None = None
+    pre_nota_id: int | None = None
+    motivo_cambio_tienda: str | None = Field(default=None, max_length=500)
 
 
 class VentaAnularEntrada(BaseModel):

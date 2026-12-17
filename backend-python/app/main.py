@@ -15,8 +15,9 @@ from app import modelos_contabilidad as _modelos_contabilidad  # noqa: F401
 from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
+from app import modelos_prenotas as _modelos_prenotas  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
-from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, subalmacenes, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
+from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, prenotas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, subalmacenes, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
 from app.semilla import ejecutar_semilla
 from app.semilla_contabilidad import ejecutar_semilla_contabilidad
 from app.semilla_finanzas import ejecutar_semilla_finanzas
@@ -889,6 +890,7 @@ app.include_router(recepcion_tecnica.enrutador)
 app.include_router(garantias.enrutador)
 app.include_router(tabulador_precios.enrutador)
 app.include_router(subalmacenes.enrutador)
+app.include_router(prenotas.enrutador)
 app.include_router(ventas_vivo.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)

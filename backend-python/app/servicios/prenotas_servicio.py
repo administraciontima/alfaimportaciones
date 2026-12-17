@@ -1,0 +1,360 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session, joinedload
+
+from app.configuracion import configuracion
+from app.modelos import RolUsuario, Sucursal, Usuario
+from app.modelos_finanzas import Venta, VentaDetalle
+from app.modelos_logistica import Equipo, EstadoEquipo
+from app.modelos_prenotas import EstadoPreNota, PreNotaHistorial, PreNotaVenta
+from app.servicios.supabase_storage import obtener_url_firmada_cedula
+
+HORAS_VIGENCIA_PRENOTA = 48
+
+ROLES_AUDITORIA_PRENOTAS = {
+    RolUsuario.DIRECCION.value,
+    RolUsuario.ADMINISTRACION.value,
+    RolUsuario.DIRECTOR.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.LIDER.value,
+}
+
+ROLES_OPERATIVOS_PRENOTAS = ROLES_AUDITORIA_PRENOTAS | {
+    RolUsuario.ENCARGADO_TIENDA.value,
+    RolUsuario.ASESORA.value,
+}
+
+
+def _q2(val: Decimal | float | int | str | None) -> Decimal:
+    return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def ahora_ve() -> datetime:
+    return datetime.now(ZoneInfo(configuracion.ZONA_HORARIA))
+
+
+def _como_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        # SQLite devuelve datetimes naive; asumimos UTC o zona local consistente
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _ahora_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def generar_codigo_prenota(bd: Session) -> str:
+    hoy = ahora_ve().strftime("%Y%m%d")
+    prefijo = f"PN-{hoy}-"
+    existentes = (
+        bd.query(PreNotaVenta.codigo)
+        .filter(PreNotaVenta.codigo.like(f"{prefijo}%"))
+        .all()
+    )
+    max_n = 0
+    for (cod,) in existentes:
+        if not cod:
+            continue
+        suf = str(cod)[len(prefijo):]
+        if suf.isdigit():
+            max_n = max(max_n, int(suf))
+    return f"{prefijo}{max_n + 1:03d}"
+
+
+def registrar_historial_prenota(
+    bd: Session,
+    *,
+    pre_nota_id: int,
+    evento: str,
+    usuario: Usuario | None = None,
+    campo_modificado: str | None = None,
+    valor_anterior: str | None = None,
+    valor_nuevo: str | None = None,
+    motivo: str | None = None,
+) -> PreNotaHistorial:
+    h = PreNotaHistorial(
+        pre_nota_id=pre_nota_id,
+        evento=evento,
+        usuario_id=usuario.id if usuario else None,
+        rol=usuario.rol if usuario else "SISTEMA",
+        campo_modificado=campo_modificado,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        motivo=motivo,
+    )
+    bd.add(h)
+    bd.flush()
+    return h
+
+
+def verificar_y_vencer_prenota(bd: Session, pn: PreNotaVenta) -> bool:
+    """
+    Si la Pre-Nota está PENDIENTE y superó vence_en (48h), la marca automáticamente
+    como VENCIDA y registra VENCIMIENTO_AUTO_48H en pre_nota_historial.
+    Retorna True si venció en esta evaluación.
+    """
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        return False
+    vence_utc = _como_utc(pn.vence_en)
+    if vence_utc is not None and _ahora_utc() > vence_utc:
+        pn.estado = EstadoPreNota.VENCIDA.value
+        registrar_historial_prenota(
+            bd,
+            pre_nota_id=pn.id,
+            evento="VENCIMIENTO_AUTO_48H",
+            usuario=None,
+            campo_modificado="estado",
+            valor_anterior=EstadoPreNota.PENDIENTE.value,
+            valor_nuevo=EstadoPreNota.VENCIDA.value,
+            motivo="Vencimiento automático al superar las 48 horas de vigencia.",
+        )
+        bd.flush()
+        return True
+    return False
+
+
+def vencer_prenotas_expiradas_en_lote(bd: Session) -> int:
+    """Marca como VENCIDA todas las Pre-Notas PENDIENTE cuya fecha vence_en ya expiró."""
+    pendientes = (
+        bd.query(PreNotaVenta)
+        .filter(PreNotaVenta.estado == EstadoPreNota.PENDIENTE.value)
+        .all()
+    )
+    vencidas = 0
+    for pn in pendientes:
+        if verificar_y_vencer_prenota(bd, pn):
+            vencidas += 1
+    if vencidas > 0:
+        bd.commit()
+    return vencidas
+
+
+def _segundos_restantes(pn: PreNotaVenta) -> int:
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        return 0
+    vence_utc = _como_utc(pn.vence_en)
+    if vence_utc is None:
+        return 0
+    diff = int((vence_utc - _ahora_utc()).total_seconds())
+    return max(0, diff)
+
+
+def serializar_prenota(
+    pn: PreNotaVenta,
+    *,
+    incluir_historial: bool = False,
+    incluir_comparativa_venta: bool = False,
+) -> dict[str, Any]:
+    foto_firmada = obtener_url_firmada_cedula(pn.foto_cedula_url)
+    data: dict[str, Any] = {
+        "id": pn.id,
+        "codigo": pn.codigo,
+        "asesor_online_id": pn.asesor_online_id,
+        "asesor_online_nombre": pn.asesor_online.nombre if pn.asesor_online else "",
+        "sucursal_destino_id": pn.sucursal_destino_id,
+        "sucursal_destino_nombre": pn.sucursal_destino.nombre if pn.sucursal_destino else "",
+        "cliente_nombre": pn.cliente_nombre,
+        "cliente_cedula": pn.cliente_cedula,
+        "cliente_telefono": pn.cliente_telefono,
+        "tiene_foto_cedula": bool(pn.foto_cedula_url),
+        "foto_cedula_firmada_url": foto_firmada,
+        # Snapshot Original Inmutable
+        "modelo_ofrecido_original": pn.modelo_ofrecido_original,
+        "precio_ofrecido_original_usd": float(_q2(pn.precio_ofrecido_original_usd)),
+        "observaciones_online_original": pn.observaciones_online_original,
+        # Oferta Vigente
+        "modelo_ofrecido_actual": pn.modelo_ofrecido_actual,
+        "precio_ofrecido_actual_usd": float(_q2(pn.precio_ofrecido_actual_usd)),
+        "forma_pago_estimada": pn.forma_pago_estimada,
+        "observaciones_online": pn.observaciones_online,
+        # Vigencia y cierre
+        "estado": pn.estado,
+        "vence_en": pn.vence_en.isoformat() if pn.vence_en else None,
+        "segundos_restantes": _segundos_restantes(pn),
+        "venta_id": pn.venta_id,
+        "asesor_tienda_id": pn.asesor_tienda_id,
+        "asesor_tienda_nombre": pn.asesor_tienda.nombre if pn.asesor_tienda else None,
+        "motivo_cambio_tienda": pn.motivo_cambio_tienda,
+        "tiene_diferencia_vs_prenota": bool(pn.tiene_diferencia_vs_prenota),
+        "hubo_edicion_online": (
+            pn.modelo_ofrecido_actual != pn.modelo_ofrecido_original
+            or _q2(pn.precio_ofrecido_actual_usd) != _q2(pn.precio_ofrecido_original_usd)
+            or (pn.observaciones_online or "") != (pn.observaciones_online_original or "")
+        ),
+        "created_at": pn.created_at.isoformat() if pn.created_at else None,
+        "updated_at": pn.updated_at.isoformat() if pn.updated_at else None,
+    }
+
+    if incluir_comparativa_venta and pn.venta is not None:
+        v: Venta = pn.venta
+        equipos_vendidos = []
+        for det in (v.detalles or []):
+            eq = det.equipo
+            if eq is not None:
+                equipos_vendidos.append(
+                    {
+                        "serial": eq.serial,
+                        "modelo": f"{eq.marca} {eq.modelo}".strip(),
+                        "precio_promo_usd": float(_q2(det.precio_promo_usd)),
+                    }
+                )
+        data["venta_final"] = {
+            "venta_id": v.id,
+            "numero_venta": v.numero_venta,
+            "fecha": v.fecha.isoformat() if v.fecha else None,
+            "origen_venta": v.origen_venta,
+            "total_promo_usd": float(_q2(v.total_promo_usd)),
+            "equipos": equipos_vendidos,
+        }
+
+    if incluir_historial:
+        data["historial"] = [
+            {
+                "id": h.id,
+                "evento": h.evento,
+                "usuario_id": h.usuario_id,
+                "usuario_nombre": h.usuario.nombre if h.usuario else "Sistema",
+                "rol": h.rol,
+                "campo_modificado": h.campo_modificado,
+                "valor_anterior": h.valor_anterior,
+                "valor_nuevo": h.valor_nuevo,
+                "motivo": h.motivo,
+                "timestamp": h.timestamp.isoformat() if h.timestamp else None,
+            }
+            for h in (pn.historial or [])
+        ]
+    return data
+
+
+def validar_y_preparar_prenota_para_venta(
+    bd: Session,
+    *,
+    pre_nota_id: int,
+    equipos_seleccionados: list[Equipo],
+    motivo_cambio_tienda: str | None,
+) -> PreNotaVenta:
+    """
+    Valida que la Pre-Nota esté PENDIENTE y dentro de sus 48h vigentes antes de crear la Venta.
+    Si venció, persiste VENCIMIENTO_AUTO_48H y rechaza con 422.
+    Si cambió de modelo en tienda y no trae motivo_cambio_tienda, rechaza con 422.
+    """
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(joinedload(PreNotaVenta.asesor_online))
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail=f"Pre-Nota ID {pre_nota_id} no encontrada.")
+
+    if verificar_y_vencer_prenota(bd, pn):
+        bd.commit()
+        raise HTTPException(
+            status_code=422,
+            detail=f"La Pre-Nota {pn.codigo} venció automáticamente (superó las 48 horas). Solicita reactivación a Líder de Ventas o Administración.",
+        )
+
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        raise HTTPException(
+            status_code=422,
+            detail=f"La Pre-Nota {pn.codigo} está en estado '{pn.estado}' y no puede facturarse.",
+        )
+
+    if not equipos_seleccionados:
+        raise HTTPException(
+            status_code=422,
+            detail="Para cerrar una Pre-Nota en tienda debes seleccionar al menos un equipo físico con Serial real.",
+        )
+
+    modelo_prenota_norm = (pn.modelo_ofrecido_actual or "").strip().lower()
+    modelos_vendidos = [f"{e.marca} {e.modelo}".strip().lower() for e in equipos_seleccionados]
+    coincide_modelo = any(
+        modelo_prenota_norm in m or m in modelo_prenota_norm
+        for m in modelos_vendidos
+        if m and modelo_prenota_norm
+    )
+    if not coincide_modelo and not (motivo_cambio_tienda or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"El modelo vendido difiere del ofrecido en la Pre-Nota ({pn.modelo_ofrecido_actual}). "
+                "Debes indicar el motivo del cambio en tienda."
+            ),
+        )
+    return pn
+
+
+def cerrar_prenota_con_venta(
+    bd: Session,
+    *,
+    pn: PreNotaVenta,
+    venta: Venta,
+    equipos_vendidos: list[Equipo],
+    asesor_tienda: Usuario,
+    motivo_cambio_tienda: str | None,
+) -> None:
+    """Completa la Pre-Nota dentro de la misma transacción atómica de la Venta y audita diferencias."""
+    modelo_vendido_txt = ", ".join(f"{e.marca} {e.modelo} (S/N: {e.serial})".strip() for e in equipos_vendidos)
+    precio_vendido = _q2(venta.total_promo_usd)
+    precio_prenota = _q2(pn.precio_ofrecido_actual_usd)
+    precio_original = _q2(pn.precio_ofrecido_original_usd)
+
+    modelo_prenota_norm = (pn.modelo_ofrecido_actual or "").strip().lower()
+    modelos_norm = [f"{e.marca} {e.modelo}".strip().lower() for e in equipos_vendidos]
+    cambio_modelo = not any(
+        modelo_prenota_norm in m or m in modelo_prenota_norm
+        for m in modelos_norm
+        if m and modelo_prenota_norm
+    )
+    cambio_precio = abs(precio_vendido - precio_prenota) > Decimal("0.01") or abs(precio_vendido - precio_original) > Decimal("0.01")
+    tiene_diff = bool(cambio_modelo or cambio_precio)
+
+    pn.estado = EstadoPreNota.COMPLETADA.value
+    pn.venta_id = venta.id
+    pn.asesor_tienda_id = asesor_tienda.id
+    pn.motivo_cambio_tienda = (motivo_cambio_tienda or "").strip() or None
+    pn.tiene_diferencia_vs_prenota = tiene_diff
+
+    if cambio_modelo:
+        registrar_historial_prenota(
+            bd,
+            pre_nota_id=pn.id,
+            evento="COMPLETADA_EN_TIENDA",
+            usuario=asesor_tienda,
+            campo_modificado="modelo_final",
+            valor_anterior=pn.modelo_ofrecido_actual,
+            valor_nuevo=modelo_vendido_txt,
+            motivo=pn.motivo_cambio_tienda or "Cambio de modelo en tienda",
+        )
+    if cambio_precio:
+        registrar_historial_prenota(
+            bd,
+            pre_nota_id=pn.id,
+            evento="COMPLETADA_EN_TIENDA",
+            usuario=asesor_tienda,
+            campo_modificado="precio_final_usd",
+            valor_anterior=f"${precio_prenota:.2f}",
+            valor_nuevo=f"${precio_vendido:.2f}",
+            motivo=pn.motivo_cambio_tienda or "Diferencia de precio final en tienda",
+        )
+    if not cambio_modelo and not cambio_precio:
+        registrar_historial_prenota(
+            bd,
+            pre_nota_id=pn.id,
+            evento="COMPLETADA_EN_TIENDA",
+            usuario=asesor_tienda,
+            campo_modificado="venta_id",
+            valor_anterior=EstadoPreNota.PENDIENTE.value,
+            valor_nuevo=f"Venta {venta.numero_venta} ({modelo_vendido_txt}) - ${precio_vendido:.2f}",
+            motivo="Pre-Nota completada en tienda sin diferencias.",
+        )
+    bd.flush()

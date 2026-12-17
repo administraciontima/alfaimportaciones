@@ -757,6 +757,23 @@ def crear_venta(
         validar_disponibilidad=True,
     )
 
+    pre_nota_obj = None
+    equipos_venta_prenota: list[Equipo] = []
+    if datos.pre_nota_id is not None:
+        from app.servicios.prenotas_servicio import validar_y_preparar_prenota_para_venta
+
+        equipos_venta_prenota = [
+            it["equipo"]
+            for it in calc["detalles"]
+            if it.get("equipo") is not None
+        ]
+        pre_nota_obj = validar_y_preparar_prenota_para_venta(
+            bd,
+            pre_nota_id=datos.pre_nota_id,
+            equipos_seleccionados=equipos_venta_prenota,
+            motivo_cambio_tienda=datos.motivo_cambio_tienda,
+        )
+
     # Vuelto en Bolívares por Pago Móvil (a Tasa USDT): se recibe monto bruto y se genera solicitud PENDIENTE
     vuelto_pm_entrada = (
         datos.vuelto_pago_movil
@@ -948,16 +965,19 @@ def crear_venta(
             tasa_usdt=calc["tasa_usdt"],
         )
 
+    asesor_id_final = pre_nota_obj.asesor_online_id if pre_nota_obj is not None else datos.asesor_id
+    origen_venta_final = OrigenVenta.LEAD.value if pre_nota_obj is not None else datos.origen_venta.value
+
     numero_venta = generar_correlativo_corto(bd, Venta, Venta.numero_venta, "N")
     venta = Venta(
         numero_venta=numero_venta,
         sucursal_id=datos.sucursal_id,
         fecha=fecha_op,
         cliente_id=datos.cliente_id,
-        asesor_id=datos.asesor_id,
+        asesor_id=asesor_id_final,
         tecnico_id=datos.tecnico_id,
         canal_visita=datos.canal_visita.strip(),
-        origen_venta=datos.origen_venta.value,
+        origen_venta=origen_venta_final,
         tipo_entrega=datos.entrega.strip(),
         datos_entrega_json=(
             json.dumps(datos.datos_entrega, ensure_ascii=False)
@@ -1210,6 +1230,18 @@ def crear_venta(
         if cot_origen is not None:
             cot_origen.estado = EstadoCotizacion.CONVERTIDA.value
             cot_origen.venta_id = venta.id
+
+    if pre_nota_obj is not None:
+        from app.servicios.prenotas_servicio import cerrar_prenota_con_venta
+
+        cerrar_prenota_con_venta(
+            bd,
+            pn=pre_nota_obj,
+            venta=venta,
+            equipos_vendidos=equipos_venta_prenota,
+            asesor_tienda=usuario_actual,
+            motivo_cambio_tienda=datos.motivo_cambio_tienda,
+        )
 
     # Si la venta genera Vuelto en Bs por Pago Móvil, crear solicitud PENDIENTE y contabilizar cuenta puente 2.1.05
     if vuelto_pm_entrada is not None and vuelto_pm_usd > Decimal("0"):

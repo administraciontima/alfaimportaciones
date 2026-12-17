@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import ModalCargarPreNotaPos, { type PreNotaPosItem } from "@/components/ModalCargarPreNotaPos";
 import { usarAutoRefresco } from "@/lib/autoSync";
 import { suscribirEscaner } from "@/lib/escanerBus";
 import {
@@ -230,6 +231,10 @@ export default function PaginaNuevaVentaPOS() {
   const [vueltoCedula, setVueltoCedula] = useState("");
   const [vueltoTitular, setVueltoTitular] = useState("");
   const [copiadoVueltoWa, setCopiadoVueltoWa] = useState(false);
+  const [modalPreNotaAbierto, setModalPreNotaAbierto] = useState(false);
+  const [preNotaActiva, setPreNotaActiva] = useState<PreNotaPosItem | null>(null);
+  const [motivoCambioTienda, setMotivoCambioTienda] = useState("");
+  const [fotoPreNotaAmpliada, setFotoPreNotaAmpliada] = useState(false);
   const inicioPosRef = useRef<HTMLDivElement | null>(null);
   const panelPostVentaRef = useRef<HTMLDivElement | null>(null);
 
@@ -1034,9 +1039,13 @@ export default function PaginaNuevaVentaPOS() {
               : "",
           nota: nota.trim(),
           cotizacion_id: cotizacionOrigenId,
+          pre_nota_id: preNotaActiva?.id ?? null,
+          motivo_cambio_tienda: motivoCambioTienda.trim() || null,
         }),
       });
       setVentaCreada(creada);
+      setPreNotaActiva(null);
+      setMotivoCambioTienda("");
       setCopiado(false);
       // Refrescar equipos disponibles de la sucursal para excluir seriales recién vendidos
       if (sucursalId) {
@@ -1393,14 +1402,114 @@ export default function PaginaNuevaVentaPOS() {
       >
         {/* Columna izquierda: Datos, Asesor/Técnico y Carrito */}
         <div className="lg:col-span-7 min-w-0 overflow-visible bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-5">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
-            <span className="w-6 h-6 rounded-lg bg-blue-50 text-[#003566] text-xs font-black flex items-center justify-center">
-              1
-            </span>
-            <h3 className="text-xs font-black uppercase tracking-wide text-slate-900">
-              Sede, Canal y Modalidad de Entrega
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-blue-50 text-[#003566] text-xs font-black flex items-center justify-center">
+                1
+              </span>
+              <h3 className="text-xs font-black uppercase tracking-wide text-slate-900">
+                Sede, Canal y Modalidad de Entrega
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModalPreNotaAbierto(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] text-xs font-bold cursor-pointer transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" /> Cargar Pre-Nota
+            </button>
           </div>
+
+          {preNotaActiva && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5 text-xs">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="font-black text-amber-950">
+                    Pre-Nota Vinculada: <span className="font-mono">{preNotaActiva.codigo}</span> (Lead 8% → {preNotaActiva.asesor_online_nombre})
+                  </p>
+                  <p className="text-amber-900">
+                    Cliente: <b>{preNotaActiva.cliente_nombre}</b> ({preNotaActiva.cliente_cedula}) · Ofrecido:{" "}
+                    <b>{preNotaActiva.modelo_ofrecido_actual}</b> · <b>${preNotaActiva.precio_ofrecido_actual_usd.toFixed(2)}</b>
+                  </p>
+                  {preNotaActiva.observaciones_online && (
+                    <p className="text-[11px] text-amber-800">Obs. online: {preNotaActiva.observaciones_online}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {preNotaActiva.foto_cedula_firmada_url && (
+                    <img
+                      src={preNotaActiva.foto_cedula_firmada_url}
+                      alt="Cédula"
+                      onClick={() => setFotoPreNotaAmpliada(true)}
+                      className="w-14 h-10 object-cover rounded-lg border border-amber-400 cursor-pointer"
+                      title="Clic para ampliar foto de cédula"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreNotaActiva(null);
+                      setMotivoCambioTienda("");
+                    }}
+                    className="p-1 text-amber-800 hover:text-red-700 cursor-pointer"
+                    title="Desvincular Pre-Nota"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-amber-900 mb-1">
+                  Motivo de cambio en tienda (obligatorio solo si el cliente cambia de modelo):
+                </label>
+                <input
+                  type="text"
+                  value={motivoCambioTienda}
+                  onChange={(e) => setMotivoCambioTienda(e.target.value)}
+                  placeholder="Ej. Cliente prefirió pantalla 15.6 en tienda"
+                  className="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs"
+                />
+              </div>
+            </div>
+          )}
+
+          <ModalCargarPreNotaPos
+            abierto={modalPreNotaAbierto}
+            onClose={() => setModalPreNotaAbierto(false)}
+            onSeleccionar={(pn) => {
+              setPreNotaActiva(pn);
+              setAsesorId(String(pn.asesor_online_id));
+              setOrigenVenta("LEAD");
+              setCanalVisita("WhatsApp");
+              if (pn.sucursal_destino_id) {
+                setSucursalId(String(pn.sucursal_destino_id));
+              }
+              setBusquedaCliente(pn.cliente_cedula || pn.cliente_nombre);
+              const cliMatch = clientes.find(
+                (c) =>
+                  (c.rif_cedula || "").toUpperCase() === (pn.cliente_cedula || "").toUpperCase() ||
+                  (c.nombre || "").toLowerCase() === (pn.cliente_nombre || "").toLowerCase()
+              );
+              if (cliMatch) {
+                setClienteId(String(cliMatch.id));
+              }
+            }}
+          />
+
+          {fotoPreNotaAmpliada && preNotaActiva?.foto_cedula_firmada_url && (
+            <div
+              className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+              onClick={() => setFotoPreNotaAmpliada(false)}
+            >
+              <div className="bg-white rounded-2xl p-4 max-w-xl w-full" onClick={(e) => e.stopPropagation()}>
+                <img
+                  src={preNotaActiva.foto_cedula_firmada_url}
+                  alt="Foto de cédula ampliada"
+                  className="w-full max-h-[75vh] object-contain rounded-xl"
+                />
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1">
