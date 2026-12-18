@@ -966,9 +966,42 @@ def crear_venta(
         )
 
     asesor_id_final = pre_nota_obj.asesor_online_id if pre_nota_obj is not None else datos.asesor_id
+    cliente_id_final = datos.cliente_id
     if pre_nota_obj is not None:
         origen_pn = (getattr(pre_nota_obj, "origen_venta", None) or OrigenVenta.LEAD.value).strip().upper()
         origen_venta_final = OrigenVenta.PASILLO.value if origen_pn == "PASILLO" else OrigenVenta.LEAD.value
+        # Si el cliente de la Pre-Nota no fue seleccionado explícitamente en POS, buscarlo o crearlo automáticamente
+        if cliente_id_final is None and (pre_nota_obj.cliente_nombre or pre_nota_obj.cliente_cedula):
+            import re as _re_cli
+
+            ced_raw = (pre_nota_obj.cliente_cedula or "").strip().upper()
+            solo_dig = _re_cli.sub(r"\D", "", ced_raw)
+            rif_norm = ced_raw if "-" in ced_raw else (f"V-{solo_dig}" if solo_dig else ced_raw)
+            cli_match = None
+            if rif_norm or solo_dig:
+                cli_match = (
+                    bd.query(Tercero)
+                    .filter(
+                        (Tercero.rif_cedula == rif_norm)
+                        | (Tercero.rif_cedula == ced_raw)
+                        | (Tercero.documento == solo_dig)
+                    )
+                    .first()
+                )
+            if cli_match is None:
+                cli_match = Tercero(
+                    tipo=TipoTercero.CLIENTE.value,
+                    tipo_persona="NATURAL",
+                    tipo_documento="V",
+                    documento=solo_dig or ced_raw,
+                    rif_cedula=rif_norm or ced_raw,
+                    nombre=(pre_nota_obj.cliente_nombre or "Cliente Pre-Nota").strip().upper(),
+                    telefono=(pre_nota_obj.cliente_telefono or "").strip(),
+                    activo=True,
+                )
+                bd.add(cli_match)
+                bd.flush()
+            cliente_id_final = cli_match.id
     else:
         origen_venta_final = datos.origen_venta.value
 
@@ -977,7 +1010,7 @@ def crear_venta(
         numero_venta=numero_venta,
         sucursal_id=datos.sucursal_id,
         fecha=fecha_op,
-        cliente_id=datos.cliente_id,
+        cliente_id=cliente_id_final,
         asesor_id=asesor_id_final,
         tecnico_id=datos.tecnico_id,
         canal_visita=datos.canal_visita.strip(),
