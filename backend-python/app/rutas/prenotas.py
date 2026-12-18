@@ -598,6 +598,77 @@ def controlar_vigencia_manual(
     return serializar_prenota(pn, incluir_historial=True)
 
 
+class PreNotaCancelarEntrada(BaseModel):
+    motivo: str = Field(default="Cerrada manualmente", max_length=500)
+
+
+@enrutador.patch("/{pre_nota_id}/cancelar")
+def cancelar_prenota(
+    pre_nota_id: int,
+    datos: PreNotaCancelarEntrada | None = None,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Permite al asesor creador o a supervisión cerrar/cancelar una Pre-Nota PENDIENTE."""
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="Solo puedes cerrar tus propias Pre-Notas.")
+    if pn.estado == EstadoPreNota.COMPLETADA.value or pn.venta_id is not None:
+        raise HTTPException(status_code=422, detail="No se puede cerrar una Pre-Nota ya facturada.")
+
+    estado_ant = pn.estado
+    pn.estado = EstadoPreNota.CANCELADA.value
+    motivo_txt = ((datos.motivo if datos else "") or "Cerrada manualmente").strip()
+    registrar_historial_prenota(
+        bd,
+        pre_nota_id=pn.id,
+        evento="CANCELACION_MANUAL",
+        usuario=usuario,
+        campo_modificado="estado",
+        valor_anterior=estado_ant,
+        valor_nuevo=pn.estado,
+        motivo=motivo_txt,
+    )
+    bd.commit()
+    bd.refresh(pn)
+    return serializar_prenota(pn, incluir_historial=True)
+
+
+@enrutador.delete("/{pre_nota_id}")
+def eliminar_prenota(
+    pre_nota_id: int,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Elimina permanentemente una Pre-Nota que NO haya sido facturada (venta_id is None)."""
+    pn = bd.query(PreNotaVenta).filter(PreNotaVenta.id == pre_nota_id).first()
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="Solo puedes eliminar tus propias Pre-Notas.")
+    if pn.venta_id is not None or pn.estado == EstadoPreNota.COMPLETADA.value:
+        raise HTTPException(
+            status_code=422,
+            detail="No se puede eliminar una Pre-Nota ya facturada en tienda.",
+        )
+
+    codigo = pn.codigo
+    bd.delete(pn)
+    bd.commit()
+    return {"ok": True, "codigo": codigo, "mensaje": f"Pre-Nota {codigo} eliminada."}
+
+
 @enrutador.get("/{pre_nota_id}/historial")
 def obtener_historial_prenota(
     pre_nota_id: int,

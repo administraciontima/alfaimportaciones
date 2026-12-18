@@ -498,6 +498,40 @@ export default function PaginaPreNotasVenta() {
     }
   };
 
+  const cerrarPreNota = async (pn: PreNotaItem) => {
+    const motivo = window.prompt(
+      `¿Cerrar / cancelar la Pre-Nota ${pn.codigo}? Motivo (opcional):`,
+      "Cliente canceló / Pre-Nota cerrada"
+    );
+    if (motivo === null) return;
+    setError(null);
+    try {
+      await solicitarApi(`/api/pre-notas/${pn.id}/cancelar`, {
+        method: "PATCH",
+        body: JSON.stringify({ motivo: motivo.trim() || "Cerrada manualmente" }),
+      });
+      setMensaje(`Pre-Nota ${pn.codigo} cerrada.`);
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo cerrar la Pre-Nota.");
+    }
+  };
+
+  const eliminarPreNota = async (pn: PreNotaItem) => {
+    const ok = window.confirm(
+      `¿Eliminar permanentemente la Pre-Nota ${pn.codigo} (${pn.cliente_nombre})? Esta acción no se puede deshacer.`
+    );
+    if (!ok) return;
+    setError(null);
+    try {
+      await solicitarApi(`/api/pre-notas/${pn.id}`, { method: "DELETE" });
+      setMensaje(`Pre-Nota ${pn.codigo} eliminada.`);
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo eliminar la Pre-Nota.");
+    }
+  };
+
   const abrirHistorial = async (id: number) => {
     try {
       const det = await solicitarApi<PreNotaItem>(`/api/pre-notas/${id}/historial`);
@@ -1201,12 +1235,32 @@ export default function PaginaPreNotasVenta() {
                               </button>
                             )}
                             {pn.estado === "PENDIENTE" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirEditar(pn)}
+                                  className="px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] font-bold cursor-pointer inline-flex items-center gap-1"
+                                >
+                                  <Edit3 className="w-3 h-3" /> Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void cerrarPreNota(pn)}
+                                  className="px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-900 font-bold cursor-pointer inline-flex items-center gap-1"
+                                  title="Cerrar / cancelar Pre-Nota"
+                                >
+                                  <XCircle className="w-3 h-3" /> Cerrar
+                                </button>
+                              </>
+                            )}
+                            {pn.estado !== "COMPLETADA" && !pn.venta_id && (
                               <button
                                 type="button"
-                                onClick={() => abrirEditar(pn)}
-                                className="px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] font-bold cursor-pointer inline-flex items-center gap-1"
+                                onClick={() => void eliminarPreNota(pn)}
+                                className="p-1.5 rounded-lg border border-red-200 hover:bg-red-600 hover:text-white text-red-600 cursor-pointer"
+                                title="Eliminar Pre-Nota"
                               >
-                                <Edit3 className="w-3 h-3" /> Editar
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                             <button
@@ -1359,13 +1413,22 @@ export default function PaginaPreNotasVenta() {
                               <History className="w-3 h-3" /> Historial
                             </button>
                             {pn.estado === "PENDIENTE" && (
-                              <button
-                                type="button"
-                                onClick={() => void cambiarVigencia(pn, "VENCER")}
-                                className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
-                              >
-                                <XCircle className="w-3 h-3" /> Vencer ahora
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void cerrarPreNota(pn)}
+                                  className="px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-900 font-bold cursor-pointer inline-flex items-center gap-1"
+                                >
+                                  <XCircle className="w-3 h-3" /> Cerrar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void cambiarVigencia(pn, "VENCER")}
+                                  className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                                >
+                                  <XCircle className="w-3 h-3" /> Vencer ahora
+                                </button>
+                              </>
                             )}
                             {(pn.estado === "VENCIDA" || pn.estado === "CANCELADA") && (
                               <button
@@ -1374,6 +1437,16 @@ export default function PaginaPreNotasVenta() {
                                 className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
                               >
                                 <RotateCcw className="w-3 h-3" /> Reactivar +48h
+                              </button>
+                            )}
+                            {pn.estado !== "COMPLETADA" && !pn.venta_id && (
+                              <button
+                                type="button"
+                                onClick={() => void eliminarPreNota(pn)}
+                                className="p-1.5 rounded-lg border border-red-200 hover:bg-red-600 hover:text-white text-red-600 cursor-pointer"
+                                title="Eliminar Pre-Nota"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
                           </div>
