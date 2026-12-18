@@ -265,8 +265,13 @@ export default function PaginaNuevaVentaPOS() {
     return () => document.removeEventListener("mousedown", manejarClickFuera);
   }, []);
 
+  const inicializadoPosRef = useRef(false);
+
   const cargarBase = useCallback(async () => {
-    setCargando(true);
+    const yaInicializado = inicializadoPosRef.current;
+    if (!yaInicializado) {
+      setCargando(true);
+    }
     setError(null);
     try {
       const [respSuc, respInst, respCat, respOps, respCli, respTasa] =
@@ -297,51 +302,55 @@ export default function PaginaNuevaVentaPOS() {
       setClientes(respCli);
       setTasaHoy(respTasa);
 
-      if (usuario?.sucursal && usuario.sucursal.estado === "ACTIVA") {
-        setSucursalId(String(usuario.sucursal.id));
-      } else if (activas[0]) {
-        setSucursalId(String(activas[0].id));
-      }
+      // Solo inicializar valores por defecto la primera vez (con usuario cargado) para no pisar el asesor/sucursal/pagos elegidos
+      if (!yaInicializado && usuario) {
+        inicializadoPosRef.current = true;
+        if (usuario?.sucursal && usuario.sucursal.estado === "ACTIVA") {
+          setSucursalId(String(usuario.sucursal.id));
+        } else if (activas[0]) {
+          setSucursalId(String(activas[0].id));
+        }
 
-      // Preseleccionar Asesor si el usuario autenticado es ASESORA, ENCARGADO_TIENDA, LIDER o TECNICO
-      if (
-        usuario &&
-        (usuario.rol === "ASESORA" ||
-          usuario.rol === "ENCARGADO_TIENDA" ||
-          usuario.rol === "LIDER" ||
-          usuario.rol === "TECNICO")
-      ) {
-        setAsesorId(String(usuario.id));
-      } else {
-        setAsesorId("");
-      }
+        // Preseleccionar Asesor si el usuario autenticado es ASESORA, ENCARGADO_TIENDA, LIDER o TECNICO
+        if (
+          usuario &&
+          (usuario.rol === "ASESORA" ||
+            usuario.rol === "ENCARGADO_TIENDA" ||
+            usuario.rol === "LIDER" ||
+            usuario.rol === "TECNICO")
+        ) {
+          setAsesorId(String(usuario.id));
+        } else {
+          setAsesorId("");
+        }
 
-      if (usuario && usuario.rol === "TECNICO") {
-        setTecnicoId(String(usuario.id));
-      }
+        if (usuario && usuario.rol === "TECNICO") {
+          setTecnicoId(String(usuario.id));
+        }
 
-      const primerServicio = respCat.elementos.find(
-        (a) => a.tipo === "SERVICIO"
-      );
-      if (primerServicio) {
-        setServicioSel(String(primerServicio.id));
-        setServicioMontoPromo(
-          primerServicio.precio_promo_usd > 0
-            ? String(primerServicio.precio_promo_usd)
-            : ""
+        const primerServicio = respCat.elementos.find(
+          (a) => a.tipo === "SERVICIO"
         );
-      }
+        if (primerServicio) {
+          setServicioSel(String(primerServicio.id));
+          setServicioMontoPromo(
+            primerServicio.precio_promo_usd > 0
+              ? String(primerServicio.precio_promo_usd)
+              : ""
+          );
+        }
 
-      if (respInst[0]) {
-        setPagos([
-          {
-            instrumento_id: String(respInst[0].id),
-            monto_moneda_origen: "",
-            referencia: "",
-            parte_pago_serial: "",
-            parte_pago_modelo: "",
-          },
-        ]);
+        if (respInst[0]) {
+          setPagos([
+            {
+              instrumento_id: String(respInst[0].id),
+              monto_moneda_origen: "",
+              referencia: "",
+              parte_pago_serial: "",
+              parte_pago_modelo: "",
+            },
+          ]);
+        }
       }
     } catch (err) {
       setError(

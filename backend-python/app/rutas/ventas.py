@@ -965,7 +965,11 @@ def crear_venta(
             tasa_usdt=calc["tasa_usdt"],
         )
 
-    asesor_id_final = pre_nota_obj.asesor_online_id if pre_nota_obj is not None else datos.asesor_id
+    asesor_id_final = (
+        datos.asesor_id
+        if datos.asesor_id is not None
+        else (pre_nota_obj.asesor_online_id if pre_nota_obj is not None else None)
+    )
     cliente_id_final = datos.cliente_id
     if pre_nota_obj is not None:
         origen_pn = (getattr(pre_nota_obj, "origen_venta", None) or OrigenVenta.LEAD.value).strip().upper()
@@ -1427,17 +1431,21 @@ def crear_venta(
         lineas_vta.append({"cuenta_codigo": "5.1.02", "debe_usd": costo_comp_vta, "haber_usd": Decimal("0"), "nota": f"COGS Productos {numero_venta}"})
         lineas_vta.append({"cuenta_codigo": "1.1.05", "debe_usd": Decimal("0"), "haber_usd": costo_comp_vta, "nota": f"Salida Inv. Prod. {numero_venta}"})
 
-    # Comisión por pagar según reglas Alfa (Pasillo/Lead)
-    if datos.asesor_id is not None and total_vta_usd > 0:
-        asesor_v = bd.query(Usuario).filter(Usuario.id == datos.asesor_id).first()
+    # Comisión por pagar según reglas Alfa (Pasillo 5% / Lead 8% o % configurado del asesor)
+    if asesor_id_final is not None and total_vta_usd > 0:
+        asesor_v = bd.query(Usuario).filter(Usuario.id == asesor_id_final).first()
         if asesor_v is not None:
             pct_com = Decimal("0")
-            if datos.origen_venta.value == "LEAD":
-                pct_com = Decimal("0.08")
-            elif asesor_v.rol in (RolUsuario.ENCARGADO_TIENDA.value, RolUsuario.LIDER.value):
-                pct_com = Decimal("0.05")
-            elif asesor_v.rol == RolUsuario.ASESORA.value:
-                pct_com = Decimal("0.01")
+            if origen_venta_final == OrigenVenta.LEAD.value:
+                pct_val = getattr(asesor_v, "comision_lead_pct", None)
+                pct_com = (Decimal(str(pct_val)) / Decimal("100")) if pct_val is not None else Decimal("0.08")
+            elif asesor_v.rol in (
+                RolUsuario.ENCARGADO_TIENDA.value,
+                RolUsuario.LIDER.value,
+                RolUsuario.ASESORA.value,
+            ):
+                pct_val = getattr(asesor_v, "comision_pasillo_pct", None)
+                pct_com = (Decimal(str(pct_val)) / Decimal("100")) if pct_val is not None else Decimal("0.05")
             com_usd = (total_vta_usd * pct_com).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if com_usd > 0:
                 lineas_vta.append({"cuenta_codigo": "6.1.01", "debe_usd": com_usd, "haber_usd": Decimal("0"), "nota": f"Comisión {asesor_v.nombre}"})

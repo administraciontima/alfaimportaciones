@@ -44,7 +44,9 @@ export function ProveedorSesion({ children }: { children: React.ReactNode }) {
     if (!obtenerToken()) return;
     try {
       const perfil = await solicitarApi<Usuario>("/api/auth/me");
-      setUsuario(perfil);
+      setUsuario((prev) =>
+        prev && JSON.stringify(prev) === JSON.stringify(perfil) ? prev : perfil
+      );
     } catch {
       // Silencioso en actualización automática de permisos
     }
