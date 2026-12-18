@@ -169,6 +169,7 @@ const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
   { prefijo: "/dashboard/lider/cierre-diario", clave: "cierre_diario_comercial" },
   { prefijo: "/dashboard/lider/demanda", clave: "demanda_sin_stock" },
   { prefijo: "/dashboard/lider", clave: "panel_lider" },
+  { prefijo: "/dashboard/pre-notas", clave: "pre_notas" },
   { prefijo: "/dashboard/cotizaciones", clave: "cotizaciones" },
   { prefijo: "/dashboard/tasas", clave: "tasas_diarias" },
   { prefijo: "/dashboard/cierre-diario", clave: "cierre_diario" },

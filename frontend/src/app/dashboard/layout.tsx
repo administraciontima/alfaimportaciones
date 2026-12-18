@@ -320,7 +320,7 @@ export default function DisenoDashboard({
           href: "/dashboard/pre-notas",
           etiqueta: "Pre-Notas Online",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,
-          visible: tieneMod("ventas_pos", true) || tieneMod("cotizaciones", true) || tieneMod("panel_lider", false),
+          visible: tieneMod("pre_notas", true),
         },
         {
           href: "/dashboard/cotizaciones",
