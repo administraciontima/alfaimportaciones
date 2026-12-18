@@ -561,11 +561,17 @@ def asegurar_columnas_compatibles() -> None:
 
     if inspector.has_table("pre_notas_venta"):
         columnas_pn = {col["name"] for col in inspector.get_columns("pre_notas_venta")}
-        if "pagos_estimados_json" not in columnas_pn:
-            with motor.begin() as conexion:
-                conexion.execute(
-                    text("ALTER TABLE pre_notas_venta ADD COLUMN pagos_estimados_json TEXT NOT NULL DEFAULT '[]'")
-                )
+        nuevas_pn = [
+            ("pagos_estimados_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("usa_cashea", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("numero_orden_cashea", "VARCHAR(80) NOT NULL DEFAULT ''"),
+        ]
+        for col_nombre, col_def in nuevas_pn:
+            if col_nombre not in columnas_pn:
+                with motor.begin() as conexion:
+                    conexion.execute(
+                        text(f"ALTER TABLE pre_notas_venta ADD COLUMN {col_nombre} {col_def}")
+                    )
 
     if inspector.has_table("ordenes_recepcion_tecnica"):
         columnas_ort = {col["name"] for col in inspector.get_columns("ordenes_recepcion_tecnica")}

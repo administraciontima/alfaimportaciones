@@ -1492,6 +1492,7 @@ export default function PaginaNuevaVentaPOS() {
               if (cliMatch) {
                 setClienteId(String(cliMatch.id));
               }
+              setNumeroOrdenCashea(pn.numero_orden_cashea || "");
               if (pn.pagos_estimados && pn.pagos_estimados.length > 0) {
                 setPagos(
                   pn.pagos_estimados.map((pg) => {
@@ -1509,9 +1510,14 @@ export default function PaginaNuevaVentaPOS() {
                             .includes((i.nombre_pos || i.nombre || "").toLowerCase())
                       ) ||
                       instrumentos[0];
+                    const esBs = instMatch?.moneda === "BS" && !esInstrumentoCashea(instMatch);
+                    const montoOrigen =
+                      esBs && tasaBcvActual > 0
+                        ? redondear2(pg.monto_usd * tasaBcvActual).toFixed(2)
+                        : String(pg.monto_usd);
                     return {
                       instrumento_id: instMatch ? String(instMatch.id) : "",
-                      monto_moneda_origen: String(pg.monto_usd),
+                      monto_moneda_origen: montoOrigen,
                       referencia: pg.referencia || "",
                       parte_pago_serial: "",
                       parte_pago_modelo: "",

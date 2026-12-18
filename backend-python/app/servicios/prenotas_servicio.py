@@ -183,6 +183,11 @@ def serializar_prenota(
     incluir_comparativa_venta: bool = False,
 ) -> dict[str, Any]:
     foto_firmada = obtener_url_firmada_cedula(pn.foto_cedula_url)
+    pagos_est = _parsear_pagos_estimados(getattr(pn, "pagos_estimados_json", "[]"))
+    usa_cashea_val = bool(getattr(pn, "usa_cashea", False)) or any(
+        "cashea" in (p.get("metodo") or "").lower() for p in pagos_est
+    )
+    nro_cashea_val = (getattr(pn, "numero_orden_cashea", "") or "").strip()
     data: dict[str, Any] = {
         "id": pn.id,
         "codigo": pn.codigo,
@@ -203,7 +208,9 @@ def serializar_prenota(
         "modelo_ofrecido_actual": pn.modelo_ofrecido_actual,
         "precio_ofrecido_actual_usd": float(_q2(pn.precio_ofrecido_actual_usd)),
         "forma_pago_estimada": pn.forma_pago_estimada,
-        "pagos_estimados": _parsear_pagos_estimados(getattr(pn, "pagos_estimados_json", "[]")),
+        "pagos_estimados": pagos_est,
+        "usa_cashea": usa_cashea_val,
+        "numero_orden_cashea": nro_cashea_val,
         "observaciones_online": pn.observaciones_online,
         # Vigencia y cierre
         "estado": pn.estado,

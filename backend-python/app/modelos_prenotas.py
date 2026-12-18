@@ -52,6 +52,8 @@ class PreNotaVenta(Base):
     precio_ofrecido_actual_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     forma_pago_estimada: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     pagos_estimados_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    usa_cashea: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    numero_orden_cashea: Mapped[str] = mapped_column(String(80), default="", nullable=False)
     observaciones_online: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     # Control de Vigencia (48h) y Cierre en Tienda

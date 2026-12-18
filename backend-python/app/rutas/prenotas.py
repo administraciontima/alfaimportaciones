@@ -79,6 +79,8 @@ class PreNotaCrearEntrada(BaseModel):
     precio_ofrecido_usd: Decimal = Field(gt=0)
     forma_pago_estimada: str = Field(default="", max_length=255)
     pagos_estimados: list[PagoEstimadoEntrada] = Field(default_factory=list)
+    usa_cashea: bool = False
+    numero_orden_cashea: str = Field(default="", max_length=80)
     observaciones_online: str = Field(default="", max_length=1000)
     foto_cedula_base64: str | None = None
     foto_cedula_filename: str | None = Field(default="cedula.jpg", max_length=120)
@@ -93,6 +95,8 @@ class PreNotaEditarEntrada(BaseModel):
     precio_ofrecido_actual_usd: Decimal | None = Field(default=None, gt=0)
     forma_pago_estimada: str | None = Field(default=None, max_length=255)
     pagos_estimados: list[PagoEstimadoEntrada] | None = None
+    usa_cashea: bool | None = None
+    numero_orden_cashea: str | None = Field(default=None, max_length=80)
     observaciones_online: str | None = Field(default=None, max_length=1000)
     motivo: str = Field(default="", max_length=400)
 
@@ -189,6 +193,10 @@ def crear_pre_nota(
     obs_limpia = (datos.observaciones_online or "").strip()
     pagos_norm, resumen_pagos = _normalizar_pagos_estimados(datos.pagos_estimados)
     forma_pago_final = resumen_pagos or (datos.forma_pago_estimada or "").strip()
+    usa_cashea_final = bool(datos.usa_cashea) or any(
+        "cashea" in (p.get("metodo") or "").lower() for p in pagos_norm
+    )
+    nro_cashea_final = (datos.numero_orden_cashea or "").strip().upper()
     ahora = _ahora_utc()
 
     pn = PreNotaVenta(
@@ -208,6 +216,8 @@ def crear_pre_nota(
         precio_ofrecido_actual_usd=precio_q2,
         forma_pago_estimada=forma_pago_final,
         pagos_estimados_json=json.dumps(pagos_norm, ensure_ascii=False),
+        usa_cashea=usa_cashea_final,
+        numero_orden_cashea=nro_cashea_final,
         observaciones_online=obs_limpia,
         estado=EstadoPreNota.PENDIENTE.value,
         vence_en=ahora + timedelta(hours=HORAS_VIGENCIA_PRENOTA),
@@ -451,6 +461,18 @@ def editar_pre_nota_online(
             pn.pagos_estimados_json = nuevo_json
             if resumen_pagos:
                 pn.forma_pago_estimada = resumen_pagos
+        pn.usa_cashea = bool(datos.usa_cashea) if datos.usa_cashea is not None else any(
+            "cashea" in (p.get("metodo") or "").lower() for p in pagos_norm
+        )
+    elif datos.usa_cashea is not None:
+        pn.usa_cashea = bool(datos.usa_cashea)
+
+    if datos.numero_orden_cashea is not None:
+        nuevo_nro = datos.numero_orden_cashea.strip().upper()
+        ant_nro = (getattr(pn, "numero_orden_cashea", "") or "").strip()
+        if nuevo_nro != ant_nro:
+            cambios.append(("numero_orden_cashea", ant_nro or "Sin orden", nuevo_nro or "Sin orden"))
+            pn.numero_orden_cashea = nuevo_nro
 
     if datos.forma_pago_estimada is not None and datos.pagos_estimados is None:
         nueva_fp = datos.forma_pago_estimada.strip()

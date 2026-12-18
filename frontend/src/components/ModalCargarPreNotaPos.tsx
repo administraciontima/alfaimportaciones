@@ -26,6 +26,8 @@ export interface PreNotaPosItem {
   precio_ofrecido_actual_usd: number;
   forma_pago_estimada: string;
   pagos_estimados?: PagoEstimadoPreNota[];
+  usa_cashea?: boolean;
+  numero_orden_cashea?: string;
   observaciones_online: string;
   segundos_restantes: number;
 }
@@ -104,11 +106,16 @@ export default function ModalCargarPreNotaPos({
                 className="p-3 rounded-xl border border-slate-200 hover:border-[#003566] bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-black text-[#003566]">{pn.codigo}</span>
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" /> {fmtRestante(pn.segundos_restantes)}
                     </span>
+                    {pn.usa_cashea && (
+                      <span className="px-2 py-0.5 rounded-full bg-yellow-200 text-yellow-950 text-[10px] font-black">
+                        CASHEA{pn.numero_orden_cashea ? ` · #${pn.numero_orden_cashea}` : ""}
+                      </span>
+                    )}
                   </div>
                   <p className="font-bold text-slate-900">
                     {pn.cliente_nombre} · <span className="font-mono">{pn.cliente_cedula}</span>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -89,6 +89,8 @@ interface PreNotaItem {
   precio_ofrecido_actual_usd: number;
   forma_pago_estimada: string;
   pagos_estimados?: PagoEstimadoPreNota[];
+  usa_cashea?: boolean;
+  numero_orden_cashea?: string;
   observaciones_online: string;
   estado: string;
   vence_en: string | null;
@@ -168,6 +170,9 @@ export default function PaginaPreNotasVenta() {
   const [pagosEst, setPagosEst] = useState<PagoEstimadoForm[]>([
     { instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" },
   ]);
+  const [numeroOrdenCashea, setNumeroOrdenCashea] = useState("");
+  const [tasaBcv, setTasaBcv] = useState<number>(0);
+  const [recargoPct, setRecargoPct] = useState<number>(0);
   const [observaciones, setObservaciones] = useState("");
   const [fotoFile, setFotoFile] = useState<File | null>(null);
   const [fotoPreview, setFotoPreview] = useState<string | null>(null);
@@ -177,6 +182,7 @@ export default function PaginaPreNotasVenta() {
   const [pnEditar, setPnEditar] = useState<PreNotaItem | null>(null);
   const [edModelo, setEdModelo] = useState("");
   const [edPrecio, setEdPrecio] = useState("");
+  const [edNroCashea, setEdNroCashea] = useState("");
   const [edObs, setEdObs] = useState("");
   const [edMotivo, setEdMotivo] = useState("");
 
@@ -187,13 +193,18 @@ export default function PaginaPreNotasVenta() {
     setCargando(true);
     setError(null);
     try {
-      const [sucs, cat, mias, mets] = await Promise.all([
+      const [sucs, cat, mias, mets, tasaResp] = await Promise.all([
         solicitarApi<SucursalItem[]>("/api/sucursales"),
         solicitarApi<{ items: CatalogoModelo[] }>("/api/pre-notas/catalogo-disponible"),
         solicitarApi<{ items: PreNotaItem[] }>("/api/pre-notas/mias"),
         solicitarApi<MetodoPosItem[]>("/api/pos/metodos-pago").catch(() => [] as MetodoPosItem[]),
+        solicitarApi<{ tasa_bcv?: number; recargo_porcentaje?: number }>("/api/tasas/hoy").catch(() => null),
       ]);
       setMetodosPos(Array.isArray(mets) ? mets : []);
+      if (tasaResp) {
+        setTasaBcv(Number(tasaResp.tasa_bcv || 0));
+        setRecargoPct(Number(tasaResp.recargo_porcentaje || 0));
+      }
       const sucsActivas = (sucs || []).filter((s) => s.estado !== "CERRADA");
       setSucursales(sucsActivas);
       if (sucsActivas.length > 0 && !sucursalDestinoId) {
@@ -226,6 +237,79 @@ export default function PaginaPreNotasVenta() {
     void cargarTodo();
   }, [cargarTodo]);
 
+  const esPagoCashea = useCallback((pg: PagoEstimadoForm) => {
+    return (pg.metodo || "").toLowerCase().includes("cashea");
+  }, []);
+
+  const metodoCasheaPos = useMemo(
+    () => metodosPos.find((m) => (m.nombre_pos || "").toLowerCase().includes("cashea")) || null,
+    [metodosPos]
+  );
+
+  const indiceCashea = useMemo(
+    () => pagosEst.findIndex((p) => esPagoCashea(p)),
+    [pagosEst, esPagoCashea]
+  );
+  const usaCasheaForm = indiceCashea >= 0;
+
+  const precioPromoNum = Number(precioOfrecido) || 0;
+  const precioRegularCasheaUsd = useMemo(() => {
+    if (!usaCasheaForm || precioPromoNum <= 0) return 0;
+    return Number((precioPromoNum * (1 + recargoPct / 100)).toFixed(2));
+  }, [usaCasheaForm, precioPromoNum, recargoPct]);
+
+  const inicialesCasheaUsd = useMemo(() => {
+    if (!usaCasheaForm) return 0;
+    return Number(
+      pagosEst
+        .reduce((acc, p) => (esPagoCashea(p) ? acc : acc + (Number(p.monto_usd) || 0)), 0)
+        .toFixed(2)
+    );
+  }, [usaCasheaForm, pagosEst, esPagoCashea]);
+
+  const casheaFinanciadoAutoUsd = useMemo(() => {
+    if (!usaCasheaForm || precioRegularCasheaUsd <= 0) return 0;
+    return Math.max(0, Number((precioRegularCasheaUsd - inicialesCasheaUsd).toFixed(2)));
+  }, [usaCasheaForm, precioRegularCasheaUsd, inicialesCasheaUsd]);
+
+  const casheaFinanciadoAutoBs = useMemo(() => {
+    if (!usaCasheaForm || tasaBcv <= 0) return null;
+    return Number((casheaFinanciadoAutoUsd * tasaBcv).toFixed(2));
+  }, [usaCasheaForm, tasaBcv, casheaFinanciadoAutoUsd]);
+
+  // Recalcular automáticamente la fila de Cashea igual que en Nueva Venta (POS)
+  useEffect(() => {
+    if (indiceCashea < 0) return;
+    const montoStr = precioRegularCasheaUsd > 0 ? casheaFinanciadoAutoUsd.toFixed(2) : "";
+    setPagosEst((prev) => {
+      const idx = prev.findIndex((p) => (p.metodo || "").toLowerCase().includes("cashea"));
+      if (idx < 0 || prev[idx].monto_usd === montoStr) return prev;
+      const copia = [...prev];
+      copia[idx] = { ...copia[idx], monto_usd: montoStr };
+      return copia;
+    });
+  }, [indiceCashea, precioRegularCasheaUsd, casheaFinanciadoAutoUsd]);
+
+  const alternarCasheaForm = () => {
+    if (usaCasheaForm) {
+      setPagosEst((prev) => {
+        const filtrados = prev.filter((p) => !(p.metodo || "").toLowerCase().includes("cashea"));
+        return filtrados.length > 0
+          ? filtrados
+          : [{ instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" }];
+      });
+      setNumeroOrdenCashea("");
+    } else {
+      const filaCashea: PagoEstimadoForm = {
+        instrumento_id: metodoCasheaPos ? String(metodoCasheaPos.id) : "",
+        metodo: metodoCasheaPos ? metodoCasheaPos.nombre_pos : "Cashea",
+        monto_usd: "",
+        referencia: "",
+      };
+      setPagosEst((prev) => [...prev, filaCashea]);
+    }
+  };
+
   const manejarCrearPreNota = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sucursalDestinoId) {
@@ -256,6 +340,8 @@ export default function PaginaPreNotasVenta() {
           precio_ofrecido_usd: Number(precioOfrecido),
           forma_pago_estimada: formaPagoEst.trim(),
           pagos_estimados: pagosValidos,
+          usa_cashea: usaCasheaForm,
+          numero_orden_cashea: usaCasheaForm ? numeroOrdenCashea.trim().toUpperCase() : "",
           observaciones_online: observaciones.trim(),
         }),
       });
@@ -281,6 +367,7 @@ export default function PaginaPreNotasVenta() {
       setModeloOfrecido("");
       setPrecioOfrecido("");
       setPagosEst([{ instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" }]);
+      setNumeroOrdenCashea("");
       setObservaciones("");
       setFotoFile(null);
       setFotoPreview(null);
@@ -296,6 +383,7 @@ export default function PaginaPreNotasVenta() {
     setPnEditar(pn);
     setEdModelo(pn.modelo_ofrecido_actual);
     setEdPrecio(String(pn.precio_ofrecido_actual_usd));
+    setEdNroCashea(pn.numero_orden_cashea || "");
     setEdObs(pn.observaciones_online || "");
     setEdMotivo("");
   };
@@ -310,6 +398,7 @@ export default function PaginaPreNotasVenta() {
         body: JSON.stringify({
           modelo_ofrecido_actual: edModelo.trim(),
           precio_ofrecido_actual_usd: Number(edPrecio),
+          numero_orden_cashea: edNroCashea.trim().toUpperCase(),
           observaciones_online: edObs.trim(),
           motivo: edMotivo.trim(),
         }),
@@ -525,24 +614,86 @@ export default function PaginaPreNotasVenta() {
                 />
               </div>
 
-              {/* Multi-Pagos Estimados */}
+              {/* Multi-Pagos Estimados + Proceso Cashea */}
               <div className="sm:col-span-2 space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="font-bold text-slate-700">Multi-Pagos Estimados (se precargan en POS)</label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPagosEst((prev) => [
-                        ...prev,
-                        { instrumento_id: "", metodo: "Zelle", monto_usd: "", referencia: "" },
-                      ])
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] text-[11px] font-bold cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" /> Agregar pago
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={alternarCasheaForm}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border transition-colors ${
+                        usaCasheaForm
+                          ? "bg-yellow-300 border-yellow-500 text-yellow-950"
+                          : "bg-yellow-50 border-yellow-300 text-yellow-900 hover:bg-yellow-200"
+                      }`}
+                    >
+                      {usaCasheaForm ? "✓ Cashea Activo" : "+ Proceso Cashea"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPagosEst((prev) => [
+                          ...prev,
+                          { instrumento_id: "", metodo: "Zelle", monto_usd: "", referencia: "" },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] text-[11px] font-bold cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Agregar pago
+                    </button>
+                  </div>
                 </div>
-                {pagosEst.map((pg, idx) => (
+                {usaCasheaForm && (
+                  <div className="p-2.5 rounded-xl bg-yellow-50 border border-yellow-300 space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-black text-yellow-950">
+                        Proceso Cashea (igual que en Caja POS)
+                      </span>
+                      <span className="text-yellow-900 font-semibold tabular-nums">
+                        Recargo +{recargoPct.toFixed(2)}% · BCV Bs. {tasaBcv > 0 ? tasaBcv.toFixed(2) : "—"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white/80 p-2 rounded-lg border border-yellow-200 tabular-nums">
+                      <div>
+                        <p className="text-[10px] text-slate-500">Precio Promo</p>
+                        <p className="font-bold text-slate-800">{fmtUsd(precioPromoNum)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-500">Regular Cashea</p>
+                        <p className="font-black text-[#003566]">{fmtUsd(precioRegularCasheaUsd)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-500">Iniciales</p>
+                        <p className="font-bold text-emerald-700">{fmtUsd(inicialesCasheaUsd)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-500">Financiado Cashea</p>
+                        <p className="font-black text-yellow-950">{fmtUsd(casheaFinanciadoAutoUsd)}</p>
+                        {casheaFinanciadoAutoBs !== null && (
+                          <p className="text-[10px] text-slate-600">
+                            Bs. {casheaFinanciadoAutoBs.toLocaleString("es-VE", { minimumFractionDigits: 2 })}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-yellow-950 mb-1">
+                        N° de Orden Cashea (opcional — para adelantar el proceso antes de llegar a caja)
+                      </label>
+                      <input
+                        type="text"
+                        value={numeroOrdenCashea}
+                        onChange={(e) => setNumeroOrdenCashea(e.target.value.toUpperCase())}
+                        placeholder="Ej. CSH-123456 (si el cliente ya la generó online)"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-yellow-400 bg-white text-[11px] font-mono uppercase"
+                      />
+                    </div>
+                  </div>
+                )}
+                {pagosEst.map((pg, idx) => {
+                  const esFilaCashea = esPagoCashea(pg);
+                  return (
                   <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
                     <select
                       value={pg.instrumento_id ? `ID:${pg.instrumento_id}` : `TXT:${pg.metodo}`}
@@ -588,14 +739,20 @@ export default function PaginaPreNotasVenta() {
                       type="number"
                       min={0}
                       step="0.01"
+                      readOnly={esFilaCashea}
                       value={pg.monto_usd}
                       onChange={(e) =>
                         setPagosEst((prev) =>
                           prev.map((item, i) => (i === idx ? { ...item, monto_usd: e.target.value } : item))
                         )
                       }
-                      placeholder="USD"
-                      className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] tabular-nums"
+                      placeholder={esFilaCashea ? "Auto" : "USD"}
+                      title={esFilaCashea ? "Calculado automáticamente: Precio Regular Cashea - Iniciales" : "Monto en USD"}
+                      className={`col-span-3 px-2 py-1.5 rounded-lg border text-[11px] tabular-nums ${
+                        esFilaCashea
+                          ? "border-yellow-400 bg-yellow-50 font-black text-yellow-950"
+                          : "border-slate-300 bg-white"
+                      }`}
                     />
                     <input
                       type="text"
@@ -605,7 +762,7 @@ export default function PaginaPreNotasVenta() {
                           prev.map((item, i) => (i === idx ? { ...item, referencia: e.target.value } : item))
                         )
                       }
-                      placeholder="Ref. (opc.)"
+                      placeholder={esFilaCashea ? "Cuotas / Nota" : "Ref. (opc.)"}
                       className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
                     />
                     <button
@@ -618,21 +775,24 @@ export default function PaginaPreNotasVenta() {
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                ))}
+                  );
+                })}
                 {(() => {
                   const sumaPagos = pagosEst.reduce((acc, p) => acc + (Number(p.monto_usd) || 0), 0);
-                  const prec = Number(precioOfrecido) || 0;
-                  const diff = Number((prec - sumaPagos).toFixed(2));
+                  const objetivo = usaCasheaForm ? precioRegularCasheaUsd : precioPromoNum;
+                  const diff = Number((objetivo - sumaPagos).toFixed(2));
                   if (sumaPagos <= 0) return null;
                   return (
                     <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200 tabular-nums">
                       <span className="text-slate-600">
                         Suma multi-pagos: <b>{fmtUsd(sumaPagos)}</b>
                       </span>
-                      {prec > 0 && (
+                      {objetivo > 0 && (
                         <span className={Math.abs(diff) <= 0.01 ? "text-emerald-700 font-black" : "text-amber-700 font-bold"}>
                           {Math.abs(diff) <= 0.01
-                            ? "Cuadrado con oferta"
+                            ? usaCasheaForm
+                              ? "Cuadrado con Regular Cashea"
+                              : "Cuadrado con oferta"
                             : diff > 0
                               ? `Falta: ${fmtUsd(diff)}`
                               : `Excede: ${fmtUsd(Math.abs(diff))}`}
@@ -990,6 +1150,16 @@ export default function PaginaPreNotasVenta() {
                   value={edPrecio}
                   onChange={(e) => setEdPrecio(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">N° de Orden Cashea (opcional)</label>
+                <input
+                  type="text"
+                  value={edNroCashea}
+                  onChange={(e) => setEdNroCashea(e.target.value.toUpperCase())}
+                  placeholder="Ej. CSH-123456"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono uppercase"
                 />
               </div>
               <div>
