@@ -67,6 +67,7 @@ function obtenerRangoQuincenaActual(): { inicio: string; fin: string } {
 export default function PaginaComisionesYCierre() {
   const { usuario, tasaHoy } = usarSesion();
   const esDireccion = usuario?.rol === "DIRECCION";
+  const esAsesora = usuario?.rol === "ASESORA";
 
   const [pestana, setPestana] = useState<"reporte" | "historial">("reporte");
 
@@ -503,6 +504,7 @@ export default function PaginaComisionesYCierre() {
             />
           </div>
 
+          {!esAsesora && (
           <div className="lg:col-span-2 space-y-1">
             <label className="block text-[11px] font-bold uppercase text-slate-500">
               Asesor / Encargado (Presencial y Online)
@@ -539,6 +541,7 @@ export default function PaginaComisionesYCierre() {
               </select>
             </div>
           </div>
+          )}
 
           {pestana === "reporte" ? (
             <div>

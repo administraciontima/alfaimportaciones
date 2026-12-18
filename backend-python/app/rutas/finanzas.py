@@ -1104,6 +1104,10 @@ def obtener_reporte_comisiones_avanzado(
             detail="El filtro estado_comision debe ser TODOS, PENDIENTE o PAGADA.",
         )
 
+    if _usuario.rol == RolUsuario.ASESORA.value:
+        personal_id = _usuario.id
+        rol = None
+
     rol_norm = rol.strip().upper() if rol and rol.strip() else None
 
     def _coincide_rol(u_rol: str) -> bool:
@@ -1715,6 +1719,9 @@ def listar_liquidaciones_comisiones(
     _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
+    if _usuario.rol == RolUsuario.ASESORA.value:
+        personal_id = _usuario.id
+
     consulta = bd.query(LiquidacionComision).options(
         joinedload(LiquidacionComision.personal),
         joinedload(LiquidacionComision.pagado_por),
@@ -1755,6 +1762,8 @@ def obtener_liquidacion_detalle(
     )
     if liq is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Liquidación no encontrada.")
+    if _usuario.rol == RolUsuario.ASESORA.value and liq.personal_id != _usuario.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Solo puedes consultar tus propias liquidaciones.")
     return _serializar_liquidacion(liq, incluir_ventas=True)
 
 
@@ -1823,6 +1832,8 @@ def descargar_pdf_liquidacion(
     )
     if liq is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Liquidación no encontrada.")
+    if _usuario.rol == RolUsuario.ASESORA.value and liq.personal_id != _usuario.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Solo puedes consultar tus propias liquidaciones.")
 
     serializada = _serializar_liquidacion(liq, incluir_ventas=True)
     pdf_bytes = generar_pdf_liquidacion_comision(liq, serializada.get("ventas", []))

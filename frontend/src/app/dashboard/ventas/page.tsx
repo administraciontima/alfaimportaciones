@@ -46,6 +46,7 @@ import { usarAutoRefresco } from "@/lib/autoSync";
 export default function PaginaHistorialVentas() {
   const { usuario } = usarSesion();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
+  const esAsesora = usuario?.rol === "ASESORA";
   const esDireccion = usuario?.rol === "DIRECCION";
   const [tabActiva, setTabActiva] = useState<"historial" | "apartados">("historial");
   const [conteoApartados, setConteoApartados] = useState<number>(0);
@@ -261,35 +262,38 @@ export default function PaginaHistorialVentas() {
             Historial de Ventas
           </h2>
           <p className="text-sm text-slate-500">
-            Descarga Notas de Entrega en PDF, copia reportes WhatsApp o anula
-            con motivo obligatorio.
+            {esAsesora
+              ? "Descarga Notas de Entrega en PDF o copia el mensaje de WhatsApp."
+              : "Descarga Notas de Entrega en PDF, copia reportes WhatsApp o anula con motivo obligatorio."}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={exportandoExcel}
-            onClick={() => void exportarExcelVentas()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-[#EDF3FA] text-[#003566] text-xs font-bold cursor-pointer disabled:opacity-50"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            {exportandoExcel ? "Exportando..." : "Exportar Excel"}
-          </button>
-          <Link
-            href="/dashboard/lider/demanda"
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold"
-          >
-            Pedido sin Stock
-          </Link>
-          <Link
-            href="/dashboard/ventas/nueva"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold"
-          >
-            <Plus className="w-4 h-4" />
-            Nueva venta POS
-          </Link>
-        </div>
+        {!esAsesora && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exportandoExcel}
+              onClick={() => void exportarExcelVentas()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-[#EDF3FA] text-[#003566] text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {exportandoExcel ? "Exportando..." : "Exportar Excel"}
+            </button>
+            <Link
+              href="/dashboard/lider/demanda"
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold"
+            >
+              Pedido sin Stock
+            </Link>
+            <Link
+              href="/dashboard/ventas/nueva"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold"
+            >
+              <Plus className="w-4 h-4" />
+              Nueva venta POS
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* Pestañas: Historial vs Apartados y Cobros Pendientes */}
@@ -471,8 +475,9 @@ export default function PaginaHistorialVentas() {
                         <FileDown className="w-3.5 h-3.5" />
                         PDF
                       </button>
-                      {(v.tipo_entrega?.toLowerCase().includes("deliv") ||
-                        v.tipo_entrega?.toLowerCase().includes("env")) && (
+                      {!esAsesora &&
+                        (v.tipo_entrega?.toLowerCase().includes("deliv") ||
+                          v.tipo_entrega?.toLowerCase().includes("env")) && (
                         <button
                           type="button"
                           onClick={() =>
@@ -496,7 +501,7 @@ export default function PaginaHistorialVentas() {
                         <Copy className="w-3.5 h-3.5" />
                         {copiadoId === v.id ? "¡Copiado!" : "WhatsApp"}
                       </button>
-                      {v.estado !== "ANULADA" && v.estado !== "DEVUELTA" && (
+                      {!esAsesora && v.estado !== "ANULADA" && v.estado !== "DEVUELTA" && (
                         <>
                           <Link
                             href={`/dashboard/ventas/devoluciones?venta_id=${v.id}`}
