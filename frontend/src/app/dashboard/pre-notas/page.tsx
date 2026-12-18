@@ -1048,28 +1048,55 @@ export default function PaginaPreNotasVenta() {
                 })()}
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Foto de Cédula (Cámara o Galería)</label>
-                <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#003566] cursor-pointer bg-slate-50 text-slate-700 font-semibold">
-                  <Camera className="w-4 h-4 text-[#003566]" />
-                  <span>{fotoFile ? fotoFile.name : "Subir foto de cédula del cliente"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] || null;
-                      setFotoFile(f);
-                      if (f) {
-                        const reader = new FileReader();
-                        reader.onload = () => setFotoPreview(String(reader.result || ""));
-                        reader.readAsDataURL(f);
-                      } else {
-                        setFotoPreview(null);
-                      }
-                    }}
-                  />
-                </label>
+                <label className="block font-bold text-slate-700 mb-1">Foto de Cédula (Galería o Cámara)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-[#003566]/40 hover:border-[#003566] cursor-pointer bg-[#EDF3FA]/60 text-[#003566] font-bold">
+                    <FileText className="w-4 h-4 shrink-0" />
+                    <span>Elegir de Galería</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        setFotoFile(f);
+                        if (f) {
+                          const reader = new FileReader();
+                          reader.onload = () => setFotoPreview(String(reader.result || ""));
+                          reader.readAsDataURL(f);
+                        } else {
+                          setFotoPreview(null);
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-dashed border-slate-300 hover:border-[#003566] cursor-pointer bg-slate-50 text-slate-700 font-semibold">
+                    <Camera className="w-4 h-4 text-[#003566] shrink-0" />
+                    <span>Tomar Foto</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        setFotoFile(f);
+                        if (f) {
+                          const reader = new FileReader();
+                          reader.onload = () => setFotoPreview(String(reader.result || ""));
+                          reader.readAsDataURL(f);
+                        } else {
+                          setFotoPreview(null);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {fotoFile && (
+                  <p className="mt-1 text-[11px] text-emerald-700 font-semibold truncate">
+                    Archivo seleccionado: {fotoFile.name}
+                  </p>
+                )}
                 {fotoPreview && (
                   <img
                     src={fotoPreview}
