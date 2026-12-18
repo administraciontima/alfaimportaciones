@@ -29,6 +29,8 @@ export interface PreNotaPosItem {
   pagos_estimados?: PagoEstimadoPreNota[];
   usa_cashea?: boolean;
   numero_orden_cashea?: string;
+  metodo_entrega?: string;
+  datos_entrega?: Record<string, string> | null;
   observaciones_online: string;
   segundos_restantes: number;
 }
@@ -124,6 +126,11 @@ export default function ModalCargarPreNotaPos({
                     {pn.usa_cashea && (
                       <span className="px-2 py-0.5 rounded-full bg-yellow-200 text-yellow-950 text-[10px] font-black">
                         CASHEA{pn.numero_orden_cashea ? ` · #${pn.numero_orden_cashea}` : ""}
+                      </span>
+                    )}
+                    {pn.metodo_entrega && pn.metodo_entrega !== "Tienda" && (
+                      <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 text-[10px] font-black">
+                        {pn.metodo_entrega === "DELIVERY" ? "DELIVERY" : "ENVÍO NACIONAL"}
                       </span>
                     )}
                   </div>

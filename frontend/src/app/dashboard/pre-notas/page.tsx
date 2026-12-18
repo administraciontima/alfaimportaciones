@@ -92,6 +92,8 @@ interface PreNotaItem {
   pagos_estimados?: PagoEstimadoPreNota[];
   usa_cashea?: boolean;
   numero_orden_cashea?: string;
+  metodo_entrega?: string;
+  datos_entrega?: Record<string, string> | null;
   observaciones_online: string;
   estado: string;
   vence_en: string | null;
@@ -173,6 +175,24 @@ export default function PaginaPreNotasVenta() {
     { instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" },
   ]);
   const [numeroOrdenCashea, setNumeroOrdenCashea] = useState("");
+  const [metodoEntrega, setMetodoEntrega] = useState("Tienda");
+  // Planilla Delivery
+  const [delNombre, setDelNombre] = useState("");
+  const [delTelefono, setDelTelefono] = useState("");
+  const [delDireccion, setDelDireccion] = useState("");
+  const [delReferencia, setDelReferencia] = useState("");
+  const [delZona, setDelZona] = useState("");
+  const [delHorario, setDelHorario] = useState("");
+  // Planilla Envío Nacional
+  const [envDestinatario, setEnvDestinatario] = useState("");
+  const [envCedula, setEnvCedula] = useState("");
+  const [envTelefono, setEnvTelefono] = useState("");
+  const [envEmpresa, setEnvEmpresa] = useState("MRW");
+  const [envEmpresaOtra, setEnvEmpresaOtra] = useState("");
+  const [envEstadoCiudad, setEnvEstadoCiudad] = useState("");
+  const [envAgencia, setEnvAgencia] = useState("");
+  const [envDireccionOficina, setEnvDireccionOficina] = useState("");
+  const [envModalidad, setEnvModalidad] = useState("Cobro en destino");
   const [tasaBcv, setTasaBcv] = useState<number>(0);
   const [recargoPct, setRecargoPct] = useState<number>(0);
   const [observaciones, setObservaciones] = useState("");
@@ -332,6 +352,32 @@ export default function PaginaPreNotasVenta() {
           referencia: p.referencia.trim(),
         }));
 
+      const datosEntregaPayload =
+        metodoEntrega === "DELIVERY"
+          ? {
+              nombre_recibe: (delNombre || clienteNombre).trim(),
+              telefono: (delTelefono || clienteTelefono).trim(),
+              direccion: delDireccion.trim(),
+              punto_referencia: delReferencia.trim(),
+              zona_municipio: delZona.trim(),
+              horario_instrucciones: delHorario.trim(),
+            }
+          : metodoEntrega === "ENVIO"
+            ? {
+                destinatario: (envDestinatario || clienteNombre).trim(),
+                cedula: (envCedula || clienteCedula).trim(),
+                telefono: (envTelefono || clienteTelefono).trim(),
+                empresa_envio:
+                  envEmpresa === "Otra"
+                    ? envEmpresaOtra.trim() || "Otra"
+                    : envEmpresa,
+                estado_ciudad: envEstadoCiudad.trim(),
+                agencia_oficina: envAgencia.trim(),
+                direccion_oficina: envDireccionOficina.trim(),
+                modalidad: envModalidad,
+              }
+            : null;
+
       const creada = await solicitarApi<PreNotaItem>("/api/pre-notas", {
         method: "POST",
         body: JSON.stringify({
@@ -346,6 +392,8 @@ export default function PaginaPreNotasVenta() {
           pagos_estimados: pagosValidos,
           usa_cashea: usaCasheaForm,
           numero_orden_cashea: usaCasheaForm ? numeroOrdenCashea.trim().toUpperCase() : "",
+          metodo_entrega: metodoEntrega,
+          datos_entrega: datosEntregaPayload,
           observaciones_online: observaciones.trim(),
         }),
       });
@@ -372,6 +420,22 @@ export default function PaginaPreNotasVenta() {
       setPrecioOfrecido("");
       setPagosEst([{ instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" }]);
       setNumeroOrdenCashea("");
+      setMetodoEntrega("Tienda");
+      setDelNombre("");
+      setDelTelefono("");
+      setDelDireccion("");
+      setDelReferencia("");
+      setDelZona("");
+      setDelHorario("");
+      setEnvDestinatario("");
+      setEnvCedula("");
+      setEnvTelefono("");
+      setEnvEmpresa("MRW");
+      setEnvEmpresaOtra("");
+      setEnvEstadoCiudad("");
+      setEnvAgencia("");
+      setEnvDireccionOficina("");
+      setEnvModalidad("Cobro en destino");
       setObservaciones("");
       setFotoFile(null);
       setFotoPreview(null);
@@ -600,6 +664,154 @@ export default function PaginaPreNotasVenta() {
                   </button>
                 </div>
               </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Método de Entrega *</label>
+                <select
+                  value={metodoEntrega}
+                  onChange={(e) => setMetodoEntrega(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                >
+                  <option value="Tienda">Retiro en tienda</option>
+                  <option value="DELIVERY">Delivery</option>
+                  <option value="ENVIO">Envío nacional (Encomienda)</option>
+                </select>
+              </div>
+              {metodoEntrega === "DELIVERY" && (
+                <div className="sm:col-span-2 p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2">
+                  <p className="text-[11px] font-black text-sky-900 uppercase">Planilla de Delivery</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={delNombre}
+                      onChange={(e) => setDelNombre(e.target.value)}
+                      placeholder="Nombre de quien recibe *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={delTelefono}
+                      onChange={(e) => setDelTelefono(e.target.value)}
+                      placeholder="Teléfono de contacto *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={delDireccion}
+                      onChange={(e) => setDelDireccion(e.target.value)}
+                      placeholder="Dirección exacta de entrega *"
+                      className="sm:col-span-2 w-full px-2.5 py-1.5 rounded-lg border border-sky-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={delReferencia}
+                      onChange={(e) => setDelReferencia(e.target.value)}
+                      placeholder="Punto de referencia"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={delZona}
+                      onChange={(e) => setDelZona(e.target.value)}
+                      placeholder="Zona / Municipio"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={delHorario}
+                      onChange={(e) => setDelHorario(e.target.value)}
+                      placeholder="Horario / Instrucciones de entrega"
+                      className="sm:col-span-2 w-full px-2.5 py-1.5 rounded-lg border border-sky-300 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+              {metodoEntrega === "ENVIO" && (
+                <div className="sm:col-span-2 p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                  <p className="text-[11px] font-black text-amber-900 uppercase">Planilla de Envío Nacional (Encomienda)</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={envDestinatario}
+                      onChange={(e) => setEnvDestinatario(e.target.value)}
+                      placeholder="Nombre completo del destinatario *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={envCedula}
+                      onChange={(e) => setEnvCedula(e.target.value)}
+                      placeholder="Cédula de Identidad *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white font-mono"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={envTelefono}
+                      onChange={(e) => setEnvTelefono(e.target.value)}
+                      placeholder="Teléfono de contacto *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    />
+                    <select
+                      value={envEmpresa}
+                      onChange={(e) => setEnvEmpresa(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    >
+                      <option value="MRW">MRW</option>
+                      <option value="Zoom">Zoom</option>
+                      <option value="Tealca">Tealca</option>
+                      <option value="Domesa">Domesa</option>
+                      <option value="Liberty Express">Liberty Express</option>
+                      <option value="Otra">Otra empresa</option>
+                    </select>
+                    {envEmpresa === "Otra" && (
+                      <input
+                        type="text"
+                        required
+                        value={envEmpresaOtra}
+                        onChange={(e) => setEnvEmpresaOtra(e.target.value)}
+                        placeholder="Indicar nombre de la empresa *"
+                        className="sm:col-span-2 w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                      />
+                    )}
+                    <input
+                      type="text"
+                      required
+                      value={envEstadoCiudad}
+                      onChange={(e) => setEnvEstadoCiudad(e.target.value)}
+                      placeholder="Estado / Ciudad destino *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={envAgencia}
+                      onChange={(e) => setEnvAgencia(e.target.value)}
+                      placeholder="Agencia / Código oficina *"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={envDireccionOficina}
+                      onChange={(e) => setEnvDireccionOficina(e.target.value)}
+                      placeholder="Dirección de la agencia / oficina"
+                      className="sm:col-span-2 w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    />
+                    <select
+                      value={envModalidad}
+                      onChange={(e) => setEnvModalidad(e.target.value)}
+                      className="sm:col-span-2 w-full px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs bg-white"
+                    >
+                      <option value="Cobro en destino">Cobro en destino</option>
+                      <option value="Prepagado">Prepagado</option>
+                    </select>
+                  </div>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block font-bold text-slate-700 mb-1">Seleccionar Modelo Disponible (opcional)</label>
                 <select

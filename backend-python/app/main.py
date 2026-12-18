@@ -566,6 +566,8 @@ def asegurar_columnas_compatibles() -> None:
             ("usa_cashea", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("numero_orden_cashea", "VARCHAR(80) NOT NULL DEFAULT ''"),
             ("origen_venta", "VARCHAR(20) NOT NULL DEFAULT 'LEAD'"),
+            ("metodo_entrega", "VARCHAR(30) NOT NULL DEFAULT 'Tienda'"),
+            ("datos_entrega_json", "TEXT NOT NULL DEFAULT ''"),
         ]
         for col_nombre, col_def in nuevas_pn:
             if col_nombre not in columnas_pn:

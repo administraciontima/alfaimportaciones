@@ -188,6 +188,16 @@ def serializar_prenota(
         "cashea" in (p.get("metodo") or "").lower() for p in pagos_est
     )
     nro_cashea_val = (getattr(pn, "numero_orden_cashea", "") or "").strip()
+    metodo_ent_val = (getattr(pn, "metodo_entrega", None) or "Tienda").strip()
+    datos_ent_raw = (getattr(pn, "datos_entrega_json", "") or "").strip()
+    datos_ent_val: dict[str, Any] | None = None
+    if datos_ent_raw:
+        try:
+            parsed_ent = json.loads(datos_ent_raw)
+            if isinstance(parsed_ent, dict):
+                datos_ent_val = parsed_ent
+        except Exception:
+            datos_ent_val = None
     data: dict[str, Any] = {
         "id": pn.id,
         "codigo": pn.codigo,
@@ -212,6 +222,8 @@ def serializar_prenota(
         "pagos_estimados": pagos_est,
         "usa_cashea": usa_cashea_val,
         "numero_orden_cashea": nro_cashea_val,
+        "metodo_entrega": metodo_ent_val,
+        "datos_entrega": datos_ent_val,
         "observaciones_online": pn.observaciones_online,
         # Vigencia y cierre
         "estado": pn.estado,

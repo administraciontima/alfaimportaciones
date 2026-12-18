@@ -82,6 +82,8 @@ class PreNotaCrearEntrada(BaseModel):
     pagos_estimados: list[PagoEstimadoEntrada] = Field(default_factory=list)
     usa_cashea: bool = False
     numero_orden_cashea: str = Field(default="", max_length=80)
+    metodo_entrega: str = Field(default="Tienda", max_length=30)
+    datos_entrega: dict[str, Any] | None = None
     observaciones_online: str = Field(default="", max_length=1000)
     foto_cedula_base64: str | None = None
     foto_cedula_filename: str | None = Field(default="cedula.jpg", max_length=120)
@@ -99,6 +101,8 @@ class PreNotaEditarEntrada(BaseModel):
     pagos_estimados: list[PagoEstimadoEntrada] | None = None
     usa_cashea: bool | None = None
     numero_orden_cashea: str | None = Field(default=None, max_length=80)
+    metodo_entrega: str | None = Field(default=None, max_length=30)
+    datos_entrega: dict[str, Any] | None = None
     observaciones_online: str | None = Field(default=None, max_length=1000)
     motivo: str = Field(default="", max_length=400)
 
@@ -221,6 +225,8 @@ def crear_pre_nota(
         pagos_estimados_json=json.dumps(pagos_norm, ensure_ascii=False),
         usa_cashea=usa_cashea_final,
         numero_orden_cashea=nro_cashea_final,
+        metodo_entrega=(datos.metodo_entrega or "Tienda").strip()[:30],
+        datos_entrega_json=json.dumps(datos.datos_entrega, ensure_ascii=False) if datos.datos_entrega else "",
         observaciones_online=obs_limpia,
         estado=EstadoPreNota.PENDIENTE.value,
         vence_en=ahora + timedelta(hours=HORAS_VIGENCIA_PRENOTA),
@@ -476,6 +482,16 @@ def editar_pre_nota_online(
         if nuevo_nro != ant_nro:
             cambios.append(("numero_orden_cashea", ant_nro or "Sin orden", nuevo_nro or "Sin orden"))
             pn.numero_orden_cashea = nuevo_nro
+
+    if datos.metodo_entrega is not None:
+        nuevo_me = datos.metodo_entrega.strip()[:30] or "Tienda"
+        ant_me = (getattr(pn, "metodo_entrega", None) or "Tienda").strip()
+        if nuevo_me != ant_me:
+            cambios.append(("metodo_entrega", ant_me, nuevo_me))
+            pn.metodo_entrega = nuevo_me
+
+    if datos.datos_entrega is not None:
+        pn.datos_entrega_json = json.dumps(datos.datos_entrega, ensure_ascii=False) if datos.datos_entrega else ""
 
     if datos.forma_pago_estimada is not None and datos.pagos_estimados is None:
         nueva_fp = datos.forma_pago_estimada.strip()

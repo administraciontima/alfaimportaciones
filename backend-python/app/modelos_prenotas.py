@@ -55,6 +55,8 @@ class PreNotaVenta(Base):
     pagos_estimados_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     usa_cashea: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     numero_orden_cashea: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    metodo_entrega: Mapped[str] = mapped_column(String(30), default="Tienda", nullable=False)
+    datos_entrega_json: Mapped[str] = mapped_column(Text, default="", nullable=False)
     observaciones_online: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     # Control de Vigencia (48h) y Cierre en Tienda

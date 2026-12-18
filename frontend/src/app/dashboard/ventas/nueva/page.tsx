@@ -1494,6 +1494,34 @@ export default function PaginaNuevaVentaPOS() {
                 setClienteId(String(cliMatch.id));
               }
               setNumeroOrdenCashea(pn.numero_orden_cashea || "");
+              const mEnt = pn.metodo_entrega || "Tienda";
+              setEntrega(mEnt);
+              const de = pn.datos_entrega || {};
+              if (mEnt === "DELIVERY") {
+                setDelNombre(de.nombre_recibe || pn.cliente_nombre || "");
+                setDelTelefono(de.telefono || pn.cliente_telefono || "");
+                setDelDireccion(de.direccion || "");
+                setDelReferencia(de.punto_referencia || "");
+                setDelZona(de.zona_municipio || "");
+                setDelHorario(de.horario_instrucciones || "");
+              } else if (mEnt === "ENVIO") {
+                setEnvDestinatario(de.destinatario || pn.cliente_nombre || "");
+                setEnvCedula(de.cedula || pn.cliente_cedula || "");
+                setEnvTelefono(de.telefono || pn.cliente_telefono || "");
+                const emp = de.empresa_envio || "MRW";
+                const conocidas = ["MRW", "Zoom", "Tealca", "Domesa", "Liberty Express"];
+                if (conocidas.includes(emp)) {
+                  setEnvEmpresa(emp);
+                  setEnvEmpresaOtra("");
+                } else {
+                  setEnvEmpresa("Otra");
+                  setEnvEmpresaOtra(emp);
+                }
+                setEnvEstadoCiudad(de.estado_ciudad || "");
+                setEnvAgencia(de.agencia_oficina || "");
+                setEnvDireccionOficina(de.direccion_oficina || "");
+                setEnvModalidad(de.modalidad || "Cobro en destino");
+              }
               if (pn.pagos_estimados && pn.pagos_estimados.length > 0) {
                 setPagos(
                   pn.pagos_estimados.map((pg) => {
