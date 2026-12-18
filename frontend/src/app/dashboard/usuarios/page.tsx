@@ -29,6 +29,7 @@ import ModalNuevoIngresoPersonal, {
   type DatosInicialesPersonal,
 } from "@/components/ModalNuevoIngresoPersonal";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import { construirUrlWhatsApp } from "@/lib/whatsapp";
 import { ErrorApi, esRolAdministrativo, solicitarApi } from "@/servicios/api";
 import type {
@@ -191,7 +192,9 @@ export default function PaginaPersonalYUsuarios() {
   const [usuarioEstado, setUsuarioEstado] = useState<Usuario | null>(null);
   const [motivoEstado, setMotivoEstado] = useState("");
 
-  const permitido = usuario ? esRolAdministrativo(usuario.rol) : false;
+  const permitido = usuario
+    ? tienePermisoModulo(usuario.permisos_efectivos, "usuarios_permisos", esRolAdministrativo(usuario.rol))
+    : false;
 
   const cargarDatos = useCallback(async () => {
     if (!permitido) {

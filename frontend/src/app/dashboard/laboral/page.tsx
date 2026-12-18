@@ -20,6 +20,7 @@ import ModalNuevoIngresoPersonal, {
 import ModulePanelLayout from "@/components/ModulePanelLayout";
 import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
@@ -74,7 +75,14 @@ interface InstrumentoSimple {
 export default function PaginaGestionLaboral() {
   const { usuario } = usarSesion();
   const esAdmin = Boolean(usuario && esRolAdministrativo(usuario.rol));
-  const permitido = Boolean(usuario && (esAdmin || usuario.rol === "DIRECTOR"));
+  const permitido = Boolean(
+    usuario &&
+      tienePermisoModulo(
+        usuario.permisos_efectivos,
+        "gestion_laboral",
+        esAdmin || usuario.rol === "DIRECTOR"
+      )
+  );
 
   const [tab, setTab] = useState("fichas");
 

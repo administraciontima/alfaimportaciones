@@ -13,6 +13,7 @@ import {
 import ModulePanelLayout from "@/components/ModulePanelLayout";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
@@ -77,7 +78,14 @@ interface AuditoriaOperativaResp {
 
 export default function PaginaAuditoria() {
   const { usuario } = usarSesion();
-  const permitido = Boolean(usuario && (esRolAdministrativo(usuario.rol) || usuario.rol === "DIRECTOR"));
+  const permitido = Boolean(
+    usuario &&
+      tienePermisoModulo(
+        usuario.permisos_efectivos,
+        "auditoria",
+        esRolAdministrativo(usuario.rol) || usuario.rol === "DIRECTOR"
+      )
+  );
 
   const [tab, setTab] = useState("sistema");
   const [logs, setLogs] = useState<AuditItem[]>([]);

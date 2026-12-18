@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import {
   ErrorApi,
   fechaHoyCaracas,
@@ -134,7 +135,14 @@ export default function PaginaPanelLiderVentas() {
   const [error, setError] = useState<string | null>(null);
 
   const rol = (usuario?.rol || "").toUpperCase();
-  const permitido = ["DIRECCION", "ADMINISTRACION", "LIDER_VENTAS", "DIRECTOR"].includes(rol);
+  const permitido = Boolean(
+    usuario &&
+      tienePermisoModulo(
+        usuario.permisos_efectivos,
+        "panel_lider",
+        ["DIRECCION", "ADMINISTRACION", "LIDER_VENTAS", "DIRECTOR"].includes(rol)
+      )
+  );
 
   const cargarDatos = useCallback(async () => {
     if (!permitido) return;

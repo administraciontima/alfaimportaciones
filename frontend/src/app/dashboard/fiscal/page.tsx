@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import ModulePanelLayout from "@/components/ModulePanelLayout";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
@@ -75,7 +76,14 @@ const URL_BASE_API =
 
 export default function PaginaGestionFiscal() {
   const { usuario } = usarSesion();
-  const permitido = Boolean(usuario && (esRolAdministrativo(usuario.rol) || usuario.rol === "DIRECTOR"));
+  const permitido = Boolean(
+    usuario &&
+      tienePermisoModulo(
+        usuario.permisos_efectivos,
+        "gestion_fiscal",
+        esRolAdministrativo(usuario.rol) || usuario.rol === "DIRECTOR"
+      )
+  );
 
   const [tab, setTab] = useState("tasas");
   const hoy = fechaHoyCaracas();

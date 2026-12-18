@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { tienePermisoModulo } from "@/lib/permisos";
 import { usarAutoRefresco } from "@/lib/autoSync";
 import {
   ErrorApi,
@@ -160,11 +161,16 @@ function calcularRango(preset: PeriodoPreset): { inicio: string; fin: string } {
 
 export default function PaginaVentasEnVivo() {
   const { usuario } = usarSesion();
-  const puedeVer =
+  const puedeVer = Boolean(
     usuario &&
-    (esRolAdministrativo(usuario.rol) ||
-      usuario.rol === "DIRECTOR" ||
-      usuario.rol === "LIDER_VENTAS");
+      tienePermisoModulo(
+        usuario.permisos_efectivos,
+        "ventas_en_vivo",
+        esRolAdministrativo(usuario.rol) ||
+          usuario.rol === "DIRECTOR" ||
+          usuario.rol === "LIDER_VENTAS"
+      )
+  );
   const puedeEditarMetas =
     usuario &&
     (esRolAdministrativo(usuario.rol) || usuario.rol === "LIDER_VENTAS");
