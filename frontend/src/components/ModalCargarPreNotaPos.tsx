@@ -18,6 +18,7 @@ export interface PreNotaPosItem {
   asesor_online_nombre: string;
   sucursal_destino_id: number;
   sucursal_destino_nombre: string;
+  origen_venta?: "LEAD" | "PASILLO";
   cliente_nombre: string;
   cliente_cedula: string;
   cliente_telefono: string;
@@ -110,6 +111,15 @@ export default function ModalCargarPreNotaPos({
                     <span className="font-mono font-black text-[#003566]">{pn.codigo}</span>
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" /> {fmtRestante(pn.segundos_restantes)}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        pn.origen_venta === "PASILLO"
+                          ? "bg-sky-100 text-sky-900"
+                          : "bg-indigo-100 text-indigo-900"
+                      }`}
+                    >
+                      {pn.origen_venta === "PASILLO" ? "PASILLO (5%)" : "LEAD (8%)"}
                     </span>
                     {pn.usa_cashea && (
                       <span className="px-2 py-0.5 rounded-full bg-yellow-200 text-yellow-950 text-[10px] font-black">

@@ -195,6 +195,7 @@ def serializar_prenota(
         "asesor_online_nombre": pn.asesor_online.nombre if pn.asesor_online else "",
         "sucursal_destino_id": pn.sucursal_destino_id,
         "sucursal_destino_nombre": pn.sucursal_destino.nombre if pn.sucursal_destino else "",
+        "origen_venta": (getattr(pn, "origen_venta", None) or "LEAD").strip().upper(),
         "cliente_nombre": pn.cliente_nombre,
         "cliente_cedula": pn.cliente_cedula,
         "cliente_telefono": pn.cliente_telefono,

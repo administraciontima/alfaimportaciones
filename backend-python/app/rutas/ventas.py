@@ -966,7 +966,11 @@ def crear_venta(
         )
 
     asesor_id_final = pre_nota_obj.asesor_online_id if pre_nota_obj is not None else datos.asesor_id
-    origen_venta_final = OrigenVenta.LEAD.value if pre_nota_obj is not None else datos.origen_venta.value
+    if pre_nota_obj is not None:
+        origen_pn = (getattr(pre_nota_obj, "origen_venta", None) or OrigenVenta.LEAD.value).strip().upper()
+        origen_venta_final = OrigenVenta.PASILLO.value if origen_pn == "PASILLO" else OrigenVenta.LEAD.value
+    else:
+        origen_venta_final = datos.origen_venta.value
 
     numero_venta = generar_correlativo_corto(bd, Venta, Venta.numero_venta, "N")
     venta = Venta(

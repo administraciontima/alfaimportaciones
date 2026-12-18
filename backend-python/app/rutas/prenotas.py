@@ -72,6 +72,7 @@ def _normalizar_pagos_estimados(
 
 class PreNotaCrearEntrada(BaseModel):
     sucursal_destino_id: int
+    origen_venta: Literal["LEAD", "PASILLO"] = "LEAD"
     cliente_nombre: str = Field(min_length=2, max_length=160)
     cliente_cedula: str = Field(min_length=4, max_length=40)
     cliente_telefono: str = Field(default="", max_length=40)
@@ -89,6 +90,7 @@ class PreNotaCrearEntrada(BaseModel):
 
 class PreNotaEditarEntrada(BaseModel):
     sucursal_destino_id: int | None = None
+    origen_venta: Literal["LEAD", "PASILLO"] | None = None
     cliente_nombre: str | None = Field(default=None, min_length=2, max_length=160)
     cliente_telefono: str | None = Field(default=None, max_length=40)
     modelo_ofrecido_actual: str | None = Field(default=None, min_length=2, max_length=220)
@@ -203,6 +205,7 @@ def crear_pre_nota(
         codigo=codigo,
         asesor_online_id=usuario.id,
         sucursal_destino_id=suc.id,
+        origen_venta=(datos.origen_venta or "LEAD").strip().upper(),
         cliente_nombre=datos.cliente_nombre.strip(),
         cliente_cedula=datos.cliente_cedula.strip().upper(),
         cliente_telefono=(datos.cliente_telefono or "").strip(),
@@ -492,6 +495,13 @@ def editar_pre_nota_online(
             raise HTTPException(status_code=404, detail="Sucursal destino no encontrada.")
         cambios.append(("sucursal_destino_id", str(pn.sucursal_destino_id), str(suc.id)))
         pn.sucursal_destino_id = suc.id
+
+    if datos.origen_venta is not None:
+        nuevo_orig = datos.origen_venta.strip().upper()
+        ant_orig = (getattr(pn, "origen_venta", None) or "LEAD").strip().upper()
+        if nuevo_orig != ant_orig:
+            cambios.append(("origen_venta", ant_orig, nuevo_orig))
+            pn.origen_venta = nuevo_orig
 
     if datos.cliente_nombre is not None and datos.cliente_nombre.strip() != pn.cliente_nombre:
         cambios.append(("cliente_nombre", pn.cliente_nombre, datos.cliente_nombre.strip()))

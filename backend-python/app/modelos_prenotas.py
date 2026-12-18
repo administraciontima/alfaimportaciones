@@ -35,6 +35,7 @@ class PreNotaVenta(Base):
     codigo: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
     asesor_online_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True, nullable=False)
     sucursal_destino_id: Mapped[int] = mapped_column(ForeignKey("sucursales.id"), index=True, nullable=False)
+    origen_venta: Mapped[str] = mapped_column(String(20), default="LEAD", nullable=False)
 
     # Datos del cliente + foto de cédula (bucket privado cedulas-clientes)
     cliente_nombre: Mapped[str] = mapped_column(String(160), nullable=False)

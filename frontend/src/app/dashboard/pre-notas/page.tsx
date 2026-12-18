@@ -77,6 +77,7 @@ interface PreNotaItem {
   asesor_online_nombre: string;
   sucursal_destino_id: number;
   sucursal_destino_nombre: string;
+  origen_venta?: "LEAD" | "PASILLO";
   cliente_nombre: string;
   cliente_cedula: string;
   cliente_telefono: string;
@@ -164,6 +165,7 @@ export default function PaginaPreNotasVenta() {
   const [clienteCedula, setClienteCedula] = useState("");
   const [clienteTelefono, setClienteTelefono] = useState("");
   const [sucursalDestinoId, setSucursalDestinoId] = useState<number>(0);
+  const [origenVenta, setOrigenVenta] = useState<"LEAD" | "PASILLO">("LEAD");
   const [modeloOfrecido, setModeloOfrecido] = useState("");
   const [precioOfrecido, setPrecioOfrecido] = useState("");
   const [formaPagoEst, setFormaPagoEst] = useState("Efectivo USD / Zelle");
@@ -182,6 +184,7 @@ export default function PaginaPreNotasVenta() {
   const [pnEditar, setPnEditar] = useState<PreNotaItem | null>(null);
   const [edModelo, setEdModelo] = useState("");
   const [edPrecio, setEdPrecio] = useState("");
+  const [edOrigenVenta, setEdOrigenVenta] = useState<"LEAD" | "PASILLO">("LEAD");
   const [edNroCashea, setEdNroCashea] = useState("");
   const [edObs, setEdObs] = useState("");
   const [edMotivo, setEdMotivo] = useState("");
@@ -333,6 +336,7 @@ export default function PaginaPreNotasVenta() {
         method: "POST",
         body: JSON.stringify({
           sucursal_destino_id: Number(sucursalDestinoId),
+          origen_venta: origenVenta,
           cliente_nombre: clienteNombre.trim(),
           cliente_cedula: clienteCedula.trim(),
           cliente_telefono: clienteTelefono.trim(),
@@ -383,6 +387,7 @@ export default function PaginaPreNotasVenta() {
     setPnEditar(pn);
     setEdModelo(pn.modelo_ofrecido_actual);
     setEdPrecio(String(pn.precio_ofrecido_actual_usd));
+    setEdOrigenVenta(pn.origen_venta === "PASILLO" ? "PASILLO" : "LEAD");
     setEdNroCashea(pn.numero_orden_cashea || "");
     setEdObs(pn.observaciones_online || "");
     setEdMotivo("");
@@ -398,6 +403,7 @@ export default function PaginaPreNotasVenta() {
         body: JSON.stringify({
           modelo_ofrecido_actual: edModelo.trim(),
           precio_ofrecido_actual_usd: Number(edPrecio),
+          origen_venta: edOrigenVenta,
           numero_orden_cashea: edNroCashea.trim().toUpperCase(),
           observaciones_online: edObs.trim(),
           motivo: edMotivo.trim(),
@@ -554,7 +560,7 @@ export default function PaginaPreNotasVenta() {
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block font-bold text-slate-700 mb-1">Tienda Destino *</label>
                 <select
                   required
@@ -566,6 +572,33 @@ export default function PaginaPreNotasVenta() {
                     <option key={s.id} value={s.id}>{s.nombre}</option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Origen de la Venta *</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOrigenVenta("LEAD")}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-black transition-colors cursor-pointer ${
+                      origenVenta === "LEAD"
+                        ? "bg-[#003566] border-[#003566] text-white"
+                        : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    Lead / Online (8%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrigenVenta("PASILLO")}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-black transition-colors cursor-pointer ${
+                      origenVenta === "PASILLO"
+                        ? "bg-sky-700 border-sky-700 text-white"
+                        : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    Pasillo / Tienda (5%)
+                  </button>
+                </div>
               </div>
               <div className="sm:col-span-2">
                 <label className="block font-bold text-slate-700 mb-1">Seleccionar Modelo Disponible (opcional)</label>
@@ -1151,6 +1184,33 @@ export default function PaginaPreNotasVenta() {
                   onChange={(e) => setEdPrecio(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Origen de la Venta</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEdOrigenVenta("LEAD")}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-black cursor-pointer ${
+                      edOrigenVenta === "LEAD"
+                        ? "bg-[#003566] border-[#003566] text-white"
+                        : "bg-white border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    Lead / Online (8%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEdOrigenVenta("PASILLO")}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-black cursor-pointer ${
+                      edOrigenVenta === "PASILLO"
+                        ? "bg-sky-700 border-sky-700 text-white"
+                        : "bg-white border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    Pasillo / Tienda (5%)
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">N° de Orden Cashea (opcional)</label>

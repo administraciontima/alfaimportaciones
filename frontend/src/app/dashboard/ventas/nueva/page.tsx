@@ -1478,8 +1478,9 @@ export default function PaginaNuevaVentaPOS() {
             onSeleccionar={(pn) => {
               setPreNotaActiva(pn);
               setAsesorId(String(pn.asesor_online_id));
-              setOrigenVenta("LEAD");
-              setCanalVisita("WhatsApp");
+              const esPasilloPn = pn.origen_venta === "PASILLO";
+              setOrigenVenta(esPasilloPn ? "PASILLO" : "LEAD");
+              setCanalVisita(esPasilloPn ? "Tienda Física" : "WhatsApp");
               if (pn.sucursal_destino_id) {
                 setSucursalId(String(pn.sucursal_destino_id));
               }
