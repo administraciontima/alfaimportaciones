@@ -35,7 +35,7 @@ from app.modelos_finanzas import (
     Venta,
     VentaDetalle,
 )
-from app.modelos_logistica import Equipo, EstadoEquipo, MovimientoInventario
+from app.modelos_logistica import Equipo, EstadoEquipo, MovimientoInventario, StockComponentePonderado
 from app.rutas.administracion import registrar_auditoria
 from app.rutas.logistica import generar_correlativo
 from app.rutas.tasas import obtener_fecha_hoy
@@ -531,7 +531,10 @@ def obtener_balance_general(
     )
     inv_transito_usd += lotes_trn_usd + comps_trn_usd
 
-    # 1.1.05 Inventario Componentes
+    # 1.1.05 Inventario Componentes (prioriza Costo Promedio Ponderado exacto; fallback a costo_referencia_usd)
+    stocks_pond = bd.query(StockComponentePonderado).filter(StockComponentePonderado.cantidad > 0).all()
+    inv_comp_usd = sum((Decimal(str(s.valor_total_usd or 0)) for s in stocks_pond), Decimal("0"))
+    art_ids_pond = {s.articulo_id for s in stocks_pond if s.articulo_id is not None}
     movs_c = (
         bd.query(MovimientoInventario.articulo_id, func.coalesce(func.sum(MovimientoInventario.cantidad), 0))
         .filter(MovimientoInventario.equipo_id.is_(None))
@@ -539,9 +542,8 @@ def obtener_balance_general(
         .all()
     )
     art_map = {a.id: a for a in bd.query(CatalogoArticulo).options(joinedload(CatalogoArticulo.precios)).all()}
-    inv_comp_usd = Decimal("0")
     for art_id, st in movs_c:
-        if int(st or 0) > 0:
+        if int(st or 0) > 0 and art_id not in art_ids_pond:
             art = art_map.get(art_id)
             c_ref = Decimal(art.precios[0].costo_referencia_usd or 0) if (art and art.precios) else Decimal("0")
             inv_comp_usd += c_ref * int(st)
