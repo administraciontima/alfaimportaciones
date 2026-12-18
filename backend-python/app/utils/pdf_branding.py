@@ -30,8 +30,8 @@ def dibujar_marca_de_agua(
 
     pdf_canvas.saveState()
     if es_infot and RUTA_MARCA_AGUA_INFOT.exists():
-        w_wm = 4.2 * inch
-        h_wm = 1.66 * inch
+        w_wm = 5.2 * inch
+        h_wm = 2.05 * inch
         pdf_canvas.drawImage(
             str(RUTA_MARCA_AGUA_INFOT),
             (ancho - w_wm) / 2,

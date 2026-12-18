@@ -107,11 +107,11 @@ def dibujar_encabezado_y_marca_agua_alfa(
     tinta = marca["colores"]["tinta"]
     linea_color = marca["colores"].get("acento", primario) if es_infot else primario
 
-    # Marca de agua centrada con opacidad sutil (~7%)
+    # Marca de agua centrada con opacidad sutil
     if es_infot and RUTA_WATERMARK_INFOT.exists():
         c.saveState()
-        tam_w = 300
-        tam_h = 120
+        tam_w = 370
+        tam_h = 146
         c.drawImage(
             ImageReader(str(RUTA_WATERMARK_INFOT)),
             (ancho - tam_w) / 2,
@@ -151,9 +151,9 @@ def dibujar_encabezado_y_marca_agua_alfa(
         c.drawImage(
             ImageReader(str(ruta_logo)),
             42,
-            alto - 64,
-            width=135,
-            height=40,
+            alto - (68 if es_infot else 64),
+            width=165 if es_infot else 135,
+            height=50 if es_infot else 40,
             mask="auto",
             preserveAspectRatio=True,
         )

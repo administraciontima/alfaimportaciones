@@ -84,12 +84,13 @@ def _dibujar_encabezado_corporativo(
     pdf.rect(0, alto - 0.08 * inch, ancho, 0.08 * inch, fill=1, stroke=0)
 
     if ruta_logo.exists():
+        es_infot_logo = bool(marca.get("es_infot"))
         pdf.drawImage(
             str(ruta_logo),
             0.50 * inch,
-            alto - 0.54 * inch,
-            width=1.65 * inch,
-            height=0.39 * inch,
+            alto - (0.58 * inch if es_infot_logo else 0.54 * inch),
+            width=1.95 * inch if es_infot_logo else 1.65 * inch,
+            height=0.49 * inch if es_infot_logo else 0.39 * inch,
             preserveAspectRatio=True,
             anchor="sw",
             mask="auto",
