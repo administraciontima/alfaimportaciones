@@ -536,12 +536,11 @@ export default function PaginaNuevaVentaPOS() {
       Boolean(asesorSel.es_encargado) ||
       asesorSel.rol === "ENCARGADO_TIENDA" ||
       asesorSel.rol === "LIDER";
-    const porcentaje =
-      origenVenta === "LEAD" ? 8 : esEncargado ? 5 : 1;
+    const porcentaje = origenVenta === "LEAD" ? 8 : 5;
     return {
       etiquetaRol: esEncargado
         ? "Encargado de Tienda (5% Pasillo / 8% Lead)"
-        : "Asesor (1% Pasillo / 8% Lead)",
+        : "Asesor (5% Pasillo / 8% Lead)",
       porcentaje,
       montoUsd: redondear2((basePromoComisionable * porcentaje) / 100),
     };
@@ -1909,8 +1908,8 @@ export default function PaginaNuevaVentaPOS() {
                     u.rol === "LIDER"
                       ? "Encargado de Tienda · 5% Pasillo / 8% Lead"
                       : u.rol === "ASESORA"
-                      ? "Asesor · 1% Pasillo / 8% Lead"
-                      : `${u.rol} · 1% Pasillo / 8% Lead`}
+                      ? "Asesor · 5% Pasillo / 8% Lead"
+                      : `${u.rol} · 5% Pasillo / 8% Lead`}
                     )
                   </option>
                 ))}

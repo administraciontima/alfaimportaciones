@@ -59,7 +59,7 @@ const ETIQUETAS_ROL: Record<string, string> = {
   LOGISTICA: "Logística",
   ENCARGADO_TIENDA: "Encargado de Tienda (5% Pasillo / 8% Lead)",
   LIDER: "Encargado de Tienda (5% Pasillo / 8% Lead)",
-  ASESORA: "Asesor (1% Pasillo / 8% Lead)",
+  ASESORA: "Asesor (5% Pasillo / 8% Lead)",
   TECNICO: "Técnico",
   OTRO: "Otro colaborador",
 };
@@ -72,7 +72,7 @@ const ETIQUETA_CORTA_ROL: Record<string, string> = {
   LOGISTICA: "Logística",
   ENCARGADO_TIENDA: "Encargado (5%/8%)",
   LIDER: "Encargado (5%/8%)",
-  ASESORA: "Asesor (1%/8%)",
+  ASESORA: "Asesor (5%/8%)",
   TECNICO: "Técnico",
   OTRO: "Otro",
 };

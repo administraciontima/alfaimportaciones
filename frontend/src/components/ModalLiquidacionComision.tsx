@@ -202,7 +202,7 @@ export default function ModalLiquidacionComision({
               Período: {fechaInicio} al {fechaFin} ·{" "}
               {persona.es_encargado
                 ? "Encargado de Tienda (5% / 8%)"
-                : "Asesor (1% / 8%)"}
+                : "Asesor (5% / 8%)"}
             </p>
           </div>
           <button

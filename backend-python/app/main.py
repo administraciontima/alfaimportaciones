@@ -633,26 +633,26 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                 existentes_lower.add(candidato.lower())
             bd.commit()
 
-        # Restauración idempotente del esquema oficial de comisiones de Alfa Importaciones (Asesor Pasillo 1%)
+        # Sincronización idempotente del esquema oficial de comisiones de Alfa Importaciones (5% Pasillo / 8% Leads para todos los roles comerciales)
         try:
-            from decimal import Decimal as _D1pct
+            from decimal import Decimal as _D5pct
 
-            _roles_1pct = {"ASESORA", "LIDER_VENTAS"}
-            _restaurados_1pct = 0
+            _roles_5pct = {"ASESORA", "ENCARGADO_TIENDA", "ENCARGADO", "LIDER", "LIDER_VENTAS"}
+            _actualizados_5pct = 0
             for _u in bd.query(Usuario).all():
-                if (_u.rol or "").upper() not in _roles_1pct:
+                if (_u.rol or "").upper() not in _roles_5pct:
                     continue
-                if _u.comision_pasillo_pct is not None and _D1pct(str(_u.comision_pasillo_pct)) == _D1pct("2"):
-                    _u.comision_pasillo_pct = _D1pct("1.00")
-                    _restaurados_1pct += 1
-            if _restaurados_1pct:
+                if _u.comision_pasillo_pct is not None and _D5pct(str(_u.comision_pasillo_pct)) in (_D5pct("1"), _D5pct("2")):
+                    _u.comision_pasillo_pct = _D5pct("5.00")
+                    _actualizados_5pct += 1
+            if _actualizados_5pct:
                 bd.commit()
                 print(
-                    f"[SYNC-COMISIONES-ALFA-1PCT] Restaurados {_restaurados_1pct} colaboradores de 2% a 1%",
+                    f"[SYNC-COMISIONES-ALFA-5PCT] Actualizados {_actualizados_5pct} colaboradores a 5% Pasillo",
                     flush=True,
                 )
-        except Exception as _exc_1pct:
-            print(f"[SYNC-COMISIONES-ALFA-1PCT] ERROR {_exc_1pct}", flush=True)
+        except Exception as _exc_5pct:
+            print(f"[SYNC-COMISIONES-ALFA-5PCT] ERROR {_exc_5pct}", flush=True)
             bd.rollback()
 
         # Saneamiento idempotente: corregir saldo negativo en "Efectivo Tienda (Por Entregar a Admin)"

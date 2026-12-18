@@ -352,8 +352,8 @@ export default function PaginaComisionesYCierre() {
             Comisiones y Liquidaciones Quincenales
           </h2>
           <p className="text-sm text-slate-500">
-            Cálculo SIEMPRE sobre Precio Promo USD (Asesor: 1% Pasillo / 8% Lead
-            · Encargado de Tienda: 5% Pasillo / 8% Lead · Tienda: 0%).
+            Cálculo SIEMPRE sobre Precio Promo USD (Asesor y Encargado de Tienda:
+            5% Pasillo / 8% Lead · Tienda: 0%).
           </p>
         </div>
 
