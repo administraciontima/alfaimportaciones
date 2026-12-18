@@ -42,6 +42,7 @@ class PreNotaVenta(Base):
     cliente_cedula: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
     cliente_telefono: Mapped[str] = mapped_column(String(40), default="", nullable=False)
     foto_cedula_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    foto_comprobante_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Snapshot Inmutable (Oferta Original — congelada al crear)
     modelo_ofrecido_original: Mapped[str] = mapped_column(String(220), nullable=False)

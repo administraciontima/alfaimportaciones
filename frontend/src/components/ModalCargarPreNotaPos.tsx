@@ -23,6 +23,7 @@ export interface PreNotaPosItem {
   cliente_cedula: string;
   cliente_telefono: string;
   foto_cedula_firmada_url: string | null;
+  foto_comprobante_firmada_url?: string | null;
   modelo_ofrecido_actual: string;
   precio_ofrecido_actual_usd: number;
   forma_pago_estimada: string;
@@ -165,6 +166,15 @@ export default function ModalCargarPreNotaPos({
                       className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" /> Cédula
+                    </button>
+                  )}
+                  {pn.foto_comprobante_firmada_url && (
+                    <button
+                      type="button"
+                      onClick={() => setFotoVer(pn.foto_comprobante_firmada_url || null)}
+                      className="px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Pago
                     </button>
                   )}
                   <button

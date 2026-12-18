@@ -183,6 +183,8 @@ def serializar_prenota(
     incluir_comparativa_venta: bool = False,
 ) -> dict[str, Any]:
     foto_firmada = obtener_url_firmada_cedula(pn.foto_cedula_url)
+    foto_comp_raw = getattr(pn, "foto_comprobante_url", None)
+    foto_comp_firmada = obtener_url_firmada_cedula(foto_comp_raw) if foto_comp_raw else None
     pagos_est = _parsear_pagos_estimados(getattr(pn, "pagos_estimados_json", "[]"))
     usa_cashea_val = bool(getattr(pn, "usa_cashea", False)) or any(
         "cashea" in (p.get("metodo") or "").lower() for p in pagos_est
@@ -211,6 +213,8 @@ def serializar_prenota(
         "cliente_telefono": pn.cliente_telefono,
         "tiene_foto_cedula": bool(pn.foto_cedula_url),
         "foto_cedula_firmada_url": foto_firmada,
+        "tiene_foto_comprobante": bool(foto_comp_raw),
+        "foto_comprobante_firmada_url": foto_comp_firmada,
         # Snapshot Original Inmutable
         "modelo_ofrecido_original": pn.modelo_ofrecido_original,
         "precio_ofrecido_original_usd": float(_q2(pn.precio_ofrecido_original_usd)),

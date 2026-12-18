@@ -301,6 +301,50 @@ async def subir_foto_cedula_endpoint(
     return serializar_prenota(pn)
 
 
+@enrutador.post("/{pre_nota_id}/foto-comprobante")
+async def subir_foto_comprobante_endpoint(
+    pre_nota_id: int,
+    archivo: UploadFile = File(...),
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Sube o actualiza la foto del comprobante de pago del cliente al bucket privado."""
+    pn = bd.query(PreNotaVenta).filter(PreNotaVenta.id == pre_nota_id).first()
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="Solo el asesor creador o supervisión pueden adjuntar el comprobante.")
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        raise HTTPException(status_code=422, detail="Solo se puede subir comprobante mientras la Pre-Nota está PENDIENTE.")
+
+    contenido = await archivo.read()
+    try:
+        ref = subir_foto_cedula(
+            contenido,
+            filename=archivo.filename or "comprobante.jpg",
+            content_type=archivo.content_type or "image/jpeg",
+            codigo_prenota=f"{pn.codigo}-PAGO",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    prev_comp = getattr(pn, "foto_comprobante_url", None)
+    pn.foto_comprobante_url = ref
+    registrar_historial_prenota(
+        bd,
+        pre_nota_id=pn.id,
+        evento="EDICION_ONLINE",
+        usuario=usuario,
+        campo_modificado="foto_comprobante_url",
+        valor_anterior="sin_comprobante" if not prev_comp else "comprobante_previo",
+        valor_nuevo="comprobante_cargado",
+        motivo="Foto de comprobante de pago cargada en bucket privado",
+    )
+    bd.commit()
+    bd.refresh(pn)
+    return serializar_prenota(pn)
+
+
 @enrutador.get("/mias")
 def listar_mis_prenotas(
     estado: str | None = Query(default=None),
