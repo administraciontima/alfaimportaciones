@@ -14,6 +14,7 @@ from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph
 
+from app.core.brand import obtener_marca_por_sucursal
 from app.modelos_finanzas import MonedaInstrumento, TipoPrecioInstrumento, Venta
 from app.utils.pdf_branding import dibujar_marca_de_agua
 
@@ -85,17 +86,23 @@ def _obtener_datos_cliente(venta: Venta) -> tuple[str, str, str, str, str]:
 
 
 def _dibujar_encabezado(pdf: canvas.Canvas, ancho: float, alto: float, venta: Venta, pagina: int = 1) -> float:
-    # Marca de agua Alfa (~7% opacidad) centrada detrás del contenido de cada página
-    dibujar_marca_de_agua(pdf)
+    suc_nombre = venta.sucursal.nombre if venta.sucursal else ""
+    marca = obtener_marca_por_sucursal(suc_nombre)
+    r_p, g_p, b_p = marca["rgb_primario"]
+    r_t, g_t, b_t = marca["rgb_tinta"]
+    ruta_logo = marca["logo_path"]
 
-    # Franja superior sutil en Azul Alfa (#003566)
-    pdf.setFillColorRGB(0.0, 0.208, 0.40)
+    # Marca de agua (~7% opacidad) centrada detrás del contenido de cada página
+    dibujar_marca_de_agua(pdf, sucursal_nombre=suc_nombre)
+
+    # Franja superior sutil en color corporativo (Alfa #003566 o Infot #0B6B37)
+    pdf.setFillColorRGB(r_p, g_p, b_p)
     pdf.rect(0, alto - 0.08 * inch, ancho, 0.08 * inch, fill=1, stroke=0)
 
     # Imagotipo oficial PNG a la izquierda respetando proporción y zona de respeto
-    if RUTA_LOGO_PDF.exists():
+    if ruta_logo.exists():
         pdf.drawImage(
-            str(RUTA_LOGO_PDF),
+            str(ruta_logo),
             0.50 * inch,
             alto - 0.54 * inch,
             width=1.65 * inch,
@@ -104,25 +111,25 @@ def _dibujar_encabezado(pdf: canvas.Canvas, ancho: float, alto: float, venta: Ve
             anchor="sw",
             mask="auto",
         )
-        pdf.setFillColorRGB(0.0, 0.031, 0.078)  # #000814
+        pdf.setFillColorRGB(r_t, g_t, b_t)
         pdf.setFont("Helvetica-Bold", 8.5)
-        pdf.drawString(0.50 * inch, alto - 0.70 * inch, "ALFA IMPORTACIONES, C.A. · RIF: J-50793794-1")
+        pdf.drawString(0.50 * inch, alto - 0.70 * inch, f"{marca['razon_social']} · RIF: {marca['rif']}")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 7.8)
-        pdf.drawString(0.50 * inch, alto - 0.83 * inch, "Alfa Digital Store · CC Free Market, Local T38, Naguanagua, Valencia")
+        pdf.drawString(0.50 * inch, alto - 0.83 * inch, f"{marca['nombre_comercial']} · {marca['direccion_principal']}")
     else:
-        pdf.setFillColorRGB(0.0, 0.031, 0.078)
+        pdf.setFillColorRGB(r_t, g_t, b_t)
         pdf.setFont("Helvetica-Bold", 14.5)
-        pdf.drawString(0.50 * inch, alto - 0.42 * inch, "ALFA IMPORTACIONES, C.A.")
+        pdf.drawString(0.50 * inch, alto - 0.42 * inch, marca["razon_social"])
         pdf.setFont("Helvetica-Bold", 8.5)
-        pdf.drawString(0.50 * inch, alto - 0.60 * inch, "RIF: J-50793794-1 · CC Free Market, Local T38, Naguanagua, Valencia")
+        pdf.drawString(0.50 * inch, alto - 0.60 * inch, f"RIF: {marca['rif']} · {marca['direccion_principal']}")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 8)
-        pdf.drawString(0.50 * inch, alto - 0.76 * inch, "Alfa Digital Store · Naguanagua, Valencia, Edo. Carabobo")
+        pdf.drawString(0.50 * inch, alto - 0.76 * inch, f"{marca['nombre_comercial']} · Naguanagua, Valencia, Edo. Carabobo")
 
     # Bloque derecho: Nota de Entrega
     sufijo_pag = f" (Pág. {pagina})" if pagina > 1 else ""
-    pdf.setFillColorRGB(0.0, 0.208, 0.40)  # #003566
+    pdf.setFillColorRGB(r_p, g_p, b_p)
     pdf.setFont("Helvetica-Bold", 12)
     pdf.drawRightString(ancho - 0.50 * inch, alto - 0.38 * inch, f"NOTA DE ENTREGA{sufijo_pag}")
     pdf.setFillColorRGB(0.0, 0.031, 0.078)  # #000814
@@ -216,6 +223,8 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
     tasa_bcv = float(venta.tasa_bcv_snapshot or Decimal("0"))
     cli_nombre, cli_etiqueta_doc, cli_doc, cli_tel, cli_dir = _obtener_datos_cliente(venta)
     sucursal_nombre = venta.sucursal.nombre if venta.sucursal else "Local T38"
+    marca_doc = obtener_marca_por_sucursal(sucursal_nombre)
+    r_p, g_p, b_p = marca_doc["rgb_primario"]
     asesor_nombre = venta.asesor.nombre if venta.asesor else "Tienda"
     tecnico_nombre = venta.tecnico.nombre if venta.tecnico else None
 
@@ -243,11 +252,11 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
         f"Asesor: {asesor_nombre}" + (f" · Técnico: {tecnico_nombre}" if tecnico_nombre else ""),
     )
 
-    # Tabla de artículos con encabezado claro (#F3F4F6) + acento inferior #003566
+    # Tabla de artículos con encabezado claro (#F3F4F6) + acento inferior corporativo
     y -= 19
     pdf.setFillColorRGB(0.953, 0.957, 0.965)  # #F3F4F6
     pdf.rect(0.50 * inch, y - 4, ancho_util, 18, fill=1, stroke=0)
-    pdf.setStrokeColorRGB(0.0, 0.208, 0.40)  # #003566
+    pdf.setStrokeColorRGB(r_p, g_p, b_p)
     pdf.setLineWidth(1.0)
     pdf.line(0.50 * inch, y - 4, ancho - 0.50 * inch, y - 4)
 
@@ -398,9 +407,9 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
 
     # Título de Políticas y Condiciones de Garantía
     y_pie -= 8
-    pdf.setFillColorRGB(0.0, 0.208, 0.40)  # #003566
+    pdf.setFillColorRGB(r_p, g_p, b_p)
     pdf.setFont("Helvetica-Bold", 8.2)
-    pdf.drawString(0.50 * inch, y_pie, "POLÍTICA Y CONDICIONES DE GARANTÍA — ALFA IMPORTACIONES, C.A.")
+    pdf.drawString(0.50 * inch, y_pie, f"POLÍTICA Y CONDICIONES DE GARANTÍA — {marca_doc['razon_social']}")
     y_pie -= 4
 
     # Párrafos justificados (TA_JUSTIFY)
@@ -409,7 +418,7 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
         p.drawOn(pdf, 0.50 * inch, y_pie)
         y_pie -= 1.8
 
-    # ---------------- PRUEBA DE FUNCIONALIDAD DEL EQUIPO (encabezado claro #F3F4F6) ----------------
+    # ---------------- PRUEBA DE FUNCIONALIDAD DEL EQUIPO ----------------
     y_pie -= 6
     mitad = ancho_util / 2
     alto_fila = 11.5
@@ -418,7 +427,7 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
 
     pdf.setFillColorRGB(0.953, 0.957, 0.965)  # #F3F4F6
     pdf.rect(x_izq, y_pie - 12, ancho_util, 13.5, fill=1, stroke=0)
-    pdf.setStrokeColorRGB(0.0, 0.208, 0.40)  # #003566
+    pdf.setStrokeColorRGB(r_p, g_p, b_p)
     pdf.setLineWidth(0.9)
     pdf.line(x_izq, y_pie - 12, x_izq + ancho_util, y_pie - 12)
 

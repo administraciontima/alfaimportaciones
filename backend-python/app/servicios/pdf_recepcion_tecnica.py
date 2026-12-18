@@ -119,7 +119,7 @@ def generar_pdf_recepcion_tecnica(orden: OrdenRecepcionTecnica) -> bytes:
     tecnico_nom = orden.tecnico_asignado.nombre if orden.tecnico_asignado else "Por asignar"
 
     subtitulo = f"Orden N° {orden.codigo}  ·  Sucursal: {sucursal_nom}  ·  Recepción: {fecha_str}"
-    y = dibujar_encabezado_y_marca_agua_alfa(c, titulo_doc, subtitulo)
+    y = dibujar_encabezado_y_marca_agua_alfa(c, titulo_doc, subtitulo, sucursal_nombre=sucursal_nom)
 
     # Banda resumen: Código, Encargado, Técnico, Estado
     c.setStrokeColor(GRIS_BORDE)

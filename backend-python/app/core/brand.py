@@ -38,6 +38,58 @@ MARCA_ALFA: dict[str, Any] = {
 DIRECTORIO_ASSETS = Path(__file__).resolve().parents[2] / "assets"
 RUTA_LOGO_ALFA = DIRECTORIO_ASSETS / "logo-alfa.png"
 RUTA_ISOTIPO_ALFA = DIRECTORIO_ASSETS / "isotipo-alfa.png"
+RUTA_LOGO_INFOT = DIRECTORIO_ASSETS / "infot-logo-horizontal.png"
+RUTA_WATERMARK_INFOT = DIRECTORIO_ASSETS / "infot-watermark.png"
+
+MARCA_INFOT: dict[str, Any] = {
+    "nombre_comercial": "Infot Electronics",
+    "nombre_corto": "Infot",
+    "razon_social": "INFOT ELECTRONICS, C.A.",
+    "rif": "J-50793794-1",
+    "direccion_principal": "C.C. Free Market, Piso 1, Local V30-V31, Naguanagua, Valencia",
+    "telefono_principal": "",
+    "url_app": "https://alfa-admin-web-kappa.vercel.app",
+    "colores": {
+        "primario": "#0B6B37",
+        "secundario": "#074A26",
+        "acento": "#58B677",
+        "tinta": "#1D1D1B",
+        "superficie": "#ECFDF5",
+        "fondo": "#F0FDF4",
+    },
+    "rgb_primario": (0.043, 0.420, 0.216),
+    "rgb_acento": (0.345, 0.714, 0.467),
+    "rgb_tinta": (0.114, 0.114, 0.106),
+    "rgb_superficie": (0.925, 0.992, 0.961),
+    "politica_garantia": MARCA_ALFA["politica_garantia"],
+}
+
+
+def es_sucursal_infot(sucursal_nombre: str | None) -> bool:
+    """Retorna True si la sucursal corresponde a Tienda INFOT (Local V30-V31)."""
+    nom = (sucursal_nombre or "").strip().lower()
+    return ("infot" in nom) or ("v30" in nom) or ("v31" in nom)
+
+
+def obtener_marca_por_sucursal(sucursal_nombre: str | None) -> dict[str, Any]:
+    """Devuelve la identidad visual (INFOT o ALFA) según el nombre de la sucursal."""
+    if es_sucursal_infot(sucursal_nombre):
+        return {
+            **MARCA_INFOT,
+            "es_infot": True,
+            "logo_path": RUTA_LOGO_INFOT,
+            "watermark_path": RUTA_WATERMARK_INFOT,
+        }
+    return {
+        **MARCA_ALFA,
+        "es_infot": False,
+        "rgb_primario": (0.0, 0.208, 0.40),
+        "rgb_acento": (0.0, 0.208, 0.40),
+        "rgb_tinta": (0.0, 0.031, 0.078),
+        "rgb_superficie": (0.929, 0.953, 0.980),
+        "logo_path": DIRECTORIO_ASSETS / "alfa-logo-horizontal.png",
+        "watermark_path": DIRECTORIO_ASSETS / "alfa-watermark.png",
+    }
 
 
 def dibujar_encabezado_y_marca_agua_alfa(
@@ -46,10 +98,31 @@ def dibujar_encabezado_y_marca_agua_alfa(
     subtitulo: str = "",
     ancho: float = 612.0,
     alto: float = 792.0,
+    sucursal_nombre: str | None = None,
 ) -> float:
-    """Dibuja marca de agua centrada (~7% opacidad) y encabezado oficial Alfa; retorna Y inicial."""
+    """Dibuja marca de agua centrada (~7% opacidad) y encabezado oficial (ALFA o INFOT según sucursal); retorna Y inicial."""
+    marca = obtener_marca_por_sucursal(sucursal_nombre)
+    es_infot = bool(marca.get("es_infot"))
+    primario = marca["colores"]["primario"]
+    tinta = marca["colores"]["tinta"]
+    linea_color = marca["colores"].get("acento", primario) if es_infot else primario
+
     # Marca de agua centrada con opacidad sutil (~7%)
-    if RUTA_ISOTIPO_ALFA.exists():
+    if es_infot and RUTA_WATERMARK_INFOT.exists():
+        c.saveState()
+        tam_w = 300
+        tam_h = 120
+        c.drawImage(
+            ImageReader(str(RUTA_WATERMARK_INFOT)),
+            (ancho - tam_w) / 2,
+            (alto - tam_h) / 2,
+            width=tam_w,
+            height=tam_h,
+            mask="auto",
+            preserveAspectRatio=True,
+        )
+        c.restoreState()
+    elif RUTA_ISOTIPO_ALFA.exists():
         c.saveState()
         try:
             c.setFillAlpha(0.07)
@@ -68,14 +141,15 @@ def dibujar_encabezado_y_marca_agua_alfa(
         )
         c.restoreState()
 
-    # Franja superior azul Alfa
-    c.setFillColor(HexColor(MARCA_ALFA["colores"]["primario"]))
+    # Franja superior corporativa
+    c.setFillColor(HexColor(primario))
     c.rect(0, alto - 10, ancho, 10, fill=1, stroke=0)
 
     # Logo oficial izquierdo
-    if RUTA_LOGO_ALFA.exists():
+    ruta_logo = RUTA_LOGO_INFOT if (es_infot and RUTA_LOGO_INFOT.exists()) else RUTA_LOGO_ALFA
+    if ruta_logo.exists():
         c.drawImage(
-            ImageReader(str(RUTA_LOGO_ALFA)),
+            ImageReader(str(ruta_logo)),
             42,
             alto - 64,
             width=135,
@@ -85,19 +159,19 @@ def dibujar_encabezado_y_marca_agua_alfa(
         )
 
     # Datos fiscales alineados a la derecha
-    c.setFillColor(HexColor(MARCA_ALFA["colores"]["tinta"]))
+    c.setFillColor(HexColor(tinta))
     c.setFont("Helvetica-Bold", 10)
-    c.drawRightString(ancho - 42, alto - 34, MARCA_ALFA["razon_social"])
+    c.drawRightString(ancho - 42, alto - 34, marca["razon_social"])
     c.setFont("Helvetica", 8.5)
-    c.drawRightString(ancho - 42, alto - 47, f"RIF: {MARCA_ALFA['rif']}")
-    c.drawRightString(ancho - 42, alto - 59, MARCA_ALFA["direccion_principal"])
+    c.drawRightString(ancho - 42, alto - 47, f"RIF: {marca['rif']}")
+    c.drawRightString(ancho - 42, alto - 59, marca["direccion_principal"])
 
     # Título del documento
-    c.setStrokeColor(HexColor(MARCA_ALFA["colores"]["primario"]))
-    c.setLineWidth(1.2)
+    c.setStrokeColor(HexColor(linea_color))
+    c.setLineWidth(1.4 if es_infot else 1.2)
     c.line(42, alto - 74, ancho - 42, alto - 74)
 
-    c.setFillColor(HexColor(MARCA_ALFA["colores"]["primario"]))
+    c.setFillColor(HexColor(primario))
     c.setFont("Helvetica-Bold", 13)
     c.drawString(42, alto - 94, titulo_documento)
     if subtitulo:

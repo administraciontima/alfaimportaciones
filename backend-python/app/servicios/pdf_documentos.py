@@ -11,6 +11,7 @@ from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
 
 from app.modelos_operaciones import Cotizacion, DevolucionGarantia, ModalidadCotizacion, TipoResolucionDevolucion
+from app.core.brand import obtener_marca_por_sucursal
 from app.utils.pdf_branding import dibujar_marca_de_agua
 
 
@@ -69,16 +70,22 @@ def _dibujar_encabezado_corporativo(
     fecha_texto: str,
     subtitulo_der: str = "",
     pagina: int = 1,
+    sucursal_nombre: str | None = None,
 ) -> float:
-    dibujar_marca_de_agua(pdf)
+    marca = obtener_marca_por_sucursal(sucursal_nombre)
+    r_p, g_p, b_p = marca["rgb_primario"]
+    r_t, g_t, b_t = marca["rgb_tinta"]
+    ruta_logo = marca["logo_path"]
 
-    # Franja superior sutil en Azul Alfa (#003566)
-    pdf.setFillColorRGB(0.0, 0.208, 0.40)
+    dibujar_marca_de_agua(pdf, sucursal_nombre=sucursal_nombre)
+
+    # Franja superior sutil en color corporativo (Alfa #003566 o Infot #0B6B37)
+    pdf.setFillColorRGB(r_p, g_p, b_p)
     pdf.rect(0, alto - 0.08 * inch, ancho, 0.08 * inch, fill=1, stroke=0)
 
-    if RUTA_LOGO_PDF.exists():
+    if ruta_logo.exists():
         pdf.drawImage(
-            str(RUTA_LOGO_PDF),
+            str(ruta_logo),
             0.50 * inch,
             alto - 0.54 * inch,
             width=1.65 * inch,
@@ -87,28 +94,28 @@ def _dibujar_encabezado_corporativo(
             anchor="sw",
             mask="auto",
         )
-        pdf.setFillColorRGB(0.0, 0.031, 0.078)
+        pdf.setFillColorRGB(r_t, g_t, b_t)
         pdf.setFont("Helvetica-Bold", 8.5)
-        pdf.drawString(0.50 * inch, alto - 0.70 * inch, "ALFA IMPORTACIONES, C.A. · RIF: J-50793794-1")
+        pdf.drawString(0.50 * inch, alto - 0.70 * inch, f"{marca['razon_social']} · RIF: {marca['rif']}")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 7.8)
         pdf.drawString(
             0.50 * inch,
             alto - 0.83 * inch,
-            "Alfa Digital Store · CC Free Market, Local T38, Naguanagua, Valencia",
+            f"{marca['nombre_comercial']} · {marca['direccion_principal']}",
         )
     else:
-        pdf.setFillColorRGB(0.0, 0.031, 0.078)
+        pdf.setFillColorRGB(r_t, g_t, b_t)
         pdf.setFont("Helvetica-Bold", 14.5)
-        pdf.drawString(0.50 * inch, alto - 0.42 * inch, "ALFA IMPORTACIONES, C.A.")
+        pdf.drawString(0.50 * inch, alto - 0.42 * inch, marca["razon_social"])
         pdf.setFont("Helvetica-Bold", 8.5)
-        pdf.drawString(0.50 * inch, alto - 0.60 * inch, "RIF: J-50793794-1 · CC Free Market, Local T38, Naguanagua, Valencia")
+        pdf.drawString(0.50 * inch, alto - 0.60 * inch, f"RIF: {marca['rif']} · {marca['direccion_principal']}")
         pdf.setFillColorRGB(0.38, 0.38, 0.38)
         pdf.setFont("Helvetica", 8)
-        pdf.drawString(0.50 * inch, alto - 0.76 * inch, "Alfa Digital Store · Naguanagua, Valencia, Edo. Carabobo")
+        pdf.drawString(0.50 * inch, alto - 0.76 * inch, f"{marca['nombre_comercial']} · Naguanagua, Valencia, Edo. Carabobo")
 
     sufijo_pag = f" (Pág. {pagina})" if pagina > 1 else ""
-    pdf.setFillColorRGB(0.0, 0.208, 0.40)
+    pdf.setFillColorRGB(r_p, g_p, b_p)
     pdf.setFont("Helvetica-Bold", 11.5)
     pdf.drawRightString(ancho - 0.50 * inch, alto - 0.38 * inch, f"{titulo_doc}{sufijo_pag}")
     pdf.setFillColorRGB(0.0, 0.031, 0.078)
@@ -153,6 +160,7 @@ def generar_pdf_devolucion_garantia(dev: DevolucionGarantia) -> bytes:
         numero_doc=f"Nro: {dev.numero_operacion}",
         fecha_texto=f"Fecha: {dev.fecha.isoformat()}",
         subtitulo_der=f"Venta original: {venta.numero_venta if venta else 'N/A'}",
+        sucursal_nombre=sucursal_nombre,
     )
 
     # Datos de la operación y del cliente
@@ -516,6 +524,7 @@ def generar_pdf_cotizacion(cot: Cotizacion) -> bytes:
         numero_doc=f"Nro: {cot.numero_cotizacion}",
         fecha_texto=f"Emisión: {cot.fecha.isoformat()}",
         subtitulo_der=f"Vigencia: {cot.vigencia_horas}h (hasta {fecha_vence.isoformat()})",
+        sucursal_nombre=sucursal_nombre,
     )
 
     # Datos del cliente y de la cotización

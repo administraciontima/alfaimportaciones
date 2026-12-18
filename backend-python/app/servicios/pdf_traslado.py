@@ -9,7 +9,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
 from app.configuracion import configuracion
-from app.core.brand import dibujar_encabezado_y_marca_agua_alfa
+from app.core.brand import dibujar_encabezado_y_marca_agua_alfa, obtener_marca_por_sucursal
 from app.modelos_logistica import Traslado
 
 AZUL_ALFA = colors.HexColor("#003566")
@@ -36,12 +36,17 @@ def generar_pdf_hoja_traslado(traslado: Traslado) -> bytes:
     mx = 38
     w = ancho - 2 * mx
 
+    origen_nom = traslado.origen.nombre if traslado.origen else f"Sucursal #{traslado.origen_id}"
+    destino_nom = traslado.destino.nombre if traslado.destino else f"Sucursal #{traslado.destino_id}"
+    marca = obtener_marca_por_sucursal(origen_nom)
+    color_prim = colors.HexColor(marca["colores"]["primario"])
+
     titulo_doc = f"NOTA DE DESPACHO · TRASLADO {traslado.numero_traslado}"
     subtitulo = (
         f"Estado: {traslado.estado.replace('_', ' ')}  ·  "
         f"Fecha despacho: {_fmt_dt(traslado.fecha_envio)}"
     )
-    y = dibujar_encabezado_y_marca_agua_alfa(c, titulo_doc, subtitulo)
+    y = dibujar_encabezado_y_marca_agua_alfa(c, titulo_doc, subtitulo, sucursal_nombre=origen_nom)
 
     # Bloque Origen / Destino
     c.setFillColor(colors.HexColor("#F8FAFC"))
@@ -49,12 +54,10 @@ def generar_pdf_hoja_traslado(traslado: Traslado) -> bytes:
     c.setLineWidth(0.7)
     c.roundRect(mx, y - 52, w, 52, 4, fill=1, stroke=1)
 
-    origen_nom = traslado.origen.nombre if traslado.origen else f"Sucursal #{traslado.origen_id}"
-    destino_nom = traslado.destino.nombre if traslado.destino else f"Sucursal #{traslado.destino_id}"
     envia_nom = traslado.enviado_por.nombre if traslado.enviado_por else "-"
     recibe_nom = traslado.recibido_por.nombre if traslado.recibido_por else "Pendiente de recepción"
 
-    c.setFillColor(AZUL_ALFA)
+    c.setFillColor(color_prim)
     c.setFont("Helvetica-Bold", 8)
     c.drawString(mx + 8, y - 13, "ORIGEN (DESPACHA)")
     c.drawString(mx + w / 2 + 8, y - 13, "DESTINO (RECIBE)")
@@ -87,7 +90,7 @@ def generar_pdf_hoja_traslado(traslado: Traslado) -> bytes:
     ]
 
     def _dibujar_header_tabla(yp: float) -> float:
-        c.setFillColor(AZUL_ALFA)
+        c.setFillColor(color_prim)
         c.rect(mx, yp - 18, w, 18, fill=1, stroke=0)
         c.setFillColor(colors.white)
         c.setFont("Helvetica-Bold", 7.8)
@@ -104,7 +107,9 @@ def generar_pdf_hoja_traslado(traslado: Traslado) -> bytes:
     for idx, d in enumerate(traslado.detalles, start=1):
         if y < 120:
             c.showPage()
-            y = dibujar_encabezado_y_marca_agua_alfa(c, f"{titulo_doc} (CONT.)", subtitulo)
+            y = dibujar_encabezado_y_marca_agua_alfa(
+                c, f"{titulo_doc} (CONT.)", subtitulo, sucursal_nombre=origen_nom
+            )
             y = _dibujar_header_tabla(y)
 
         es_eq = d.equipo is not None
