@@ -572,6 +572,54 @@ export default function PaginaInventario() {
                 </option>
               ))}
             </select>
+            <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <span className="text-xs text-slate-500">
+                Impresión masiva de etiquetas QR para equipos{" "}
+                <b className="text-slate-700">Disponibles (LISTO)</b>
+                {filtroSucursal
+                  ? ` en ${sucursales.find((s) => String(s.id) === filtroSucursal)?.nombre ?? "sucursal seleccionada"}`
+                  : " (todas las sucursales)"}
+                :
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      formato: "termica",
+                      estado: "LISTO",
+                    });
+                    if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+                    if (busqueda.trim()) params.set("modelo", busqueda.trim());
+                    void abrirPdfEnPestanaApi(
+                      `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#003566] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#001D3D] cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir Disponibles 50×30mm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      formato: "carta",
+                      estado: "LISTO",
+                    });
+                    if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+                    if (busqueda.trim()) params.set("modelo", busqueda.trim());
+                    void abrirPdfEnPestanaApi(
+                      `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#003566]/30 bg-white px-3.5 py-1.5 text-xs font-bold text-[#003566] hover:bg-[#003566] hover:text-white cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Imprimir Disponibles Carta
+                </button>
+              </div>
+            </div>
           </div>
 
           {puedeCambiarEstado && seleccionadosEstado.length > 0 && (
@@ -603,7 +651,7 @@ export default function PaginaInventario() {
                   type="button"
                   onClick={() =>
                     void abrirPdfEnPestanaApi(
-                      `/api/inventario/equipos/etiquetas-lote-pdf?equipo_ids=${seleccionadosEstado.join(",")}&formato=termica`
+                      `/api/inventario/equipos/etiquetas-lote-pdf?ids=${seleccionadosEstado.join(",")}&formato=termica`
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-[#003566]/30 bg-white px-3 py-1.5 font-bold text-[#003566] hover:bg-[#003566] hover:text-white cursor-pointer"
@@ -615,7 +663,7 @@ export default function PaginaInventario() {
                   type="button"
                   onClick={() =>
                     void abrirPdfEnPestanaApi(
-                      `/api/inventario/equipos/etiquetas-lote-pdf?equipo_ids=${seleccionadosEstado.join(",")}&formato=carta`
+                      `/api/inventario/equipos/etiquetas-lote-pdf?ids=${seleccionadosEstado.join(",")}&formato=carta`
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
@@ -649,7 +697,30 @@ export default function PaginaInventario() {
                 <table className="w-full text-sm text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
                     <tr>
-                      {puedeCambiarEstado && <th className="px-3 py-3 w-8"></th>}
+                      {puedeCambiarEstado && (
+                        <th className="px-3 py-3 w-8">
+                          <input
+                            type="checkbox"
+                            title="Seleccionar todos los visibles"
+                            checked={
+                              equipos.some((eq) => eq.estado !== "VENDIDO" && eq.estado !== "EN_TRANSITO") &&
+                              equipos
+                                .filter((eq) => eq.estado !== "VENDIDO" && eq.estado !== "EN_TRANSITO")
+                                .every((eq) => seleccionadosEstado.includes(eq.id))
+                            }
+                            onChange={(e) => {
+                              const idsSeleccionables = equipos
+                                .filter((eq) => eq.estado !== "VENDIDO" && eq.estado !== "EN_TRANSITO")
+                                .map((eq) => eq.id);
+                              if (e.target.checked) {
+                                setSeleccionadosEstado(idsSeleccionables);
+                              } else {
+                                setSeleccionadosEstado([]);
+                              }
+                            }}
+                          />
+                        </th>
+                      )}
                       <th className="px-4 py-3">Serial</th>
                       <th className="px-4 py-3">Modelo</th>
                       <th className="px-4 py-3">Ubicación</th>
