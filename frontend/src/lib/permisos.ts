@@ -314,6 +314,57 @@ export function puedeEditarRuta(
   return rol !== "DIRECTOR";
 }
 
+export function obtenerPrimeraRutaPermitida(
+  rol: RolUsuario | null | undefined,
+  permisosEfectivos?: string[] | null
+): string {
+  if (!rol) return "/login";
+  const candidatas: string[] =
+    rol === "DIRECTOR"
+      ? [
+          "/dashboard/direccion",
+          "/dashboard/ventas-en-vivo",
+          "/dashboard/lider",
+          "/dashboard/catalogo",
+          "/dashboard/tasas",
+        ]
+      : rol === "ASESORA"
+        ? [
+            "/dashboard/pre-notas",
+            "/dashboard/ventas/nueva",
+            "/dashboard/catalogo",
+            "/dashboard/cotizaciones",
+            "/dashboard/ventas",
+            "/dashboard/finanzas/comisiones",
+            "/dashboard/tasas",
+            "/dashboard/logistica/inventario",
+          ]
+        : [
+            "/dashboard/tasas",
+            "/dashboard/ventas/nueva",
+            "/dashboard/pre-notas",
+            "/dashboard/catalogo",
+            "/dashboard/ventas",
+            "/dashboard/lider",
+            "/dashboard/direccion",
+            "/dashboard/taller/preparaciones",
+            "/dashboard/taller/casos",
+            "/dashboard/logistica/inventario",
+          ];
+
+  for (const ruta of candidatas) {
+    if (puedeAccederRuta(ruta, rol, permisosEfectivos)) {
+      return ruta;
+    }
+  }
+  for (const item of RUTAS_A_PERMISO) {
+    if (puedeAccederRuta(item.prefijo, rol, permisosEfectivos)) {
+      return item.prefijo;
+    }
+  }
+  return "/dashboard/catalogo";
+}
+
 export function usePermisos(): PermisosUsuario {
   const { usuario } = usarSesion();
   return useMemo(

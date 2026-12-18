@@ -56,6 +56,7 @@ import {
   type DetalleSyncGlobal,
 } from "@/lib/autoSync";
 import {
+  obtenerPrimeraRutaPermitida,
   puedeAccederRuta,
   puedeEditarRuta,
   tienePermisoModulo,
@@ -171,9 +172,24 @@ export default function DisenoDashboard({
   const rutaAutorizada = usuario
     ? puedeAccederRuta(rutaActual, usuario.rol, usuario.permisos_efectivos)
     : true;
+  const primeraRutaPermitida = usuario
+    ? obtenerPrimeraRutaPermitida(usuario.rol, usuario.permisos_efectivos)
+    : "/dashboard/catalogo";
   const puedeEditarActual = usuario
     ? puedeEditarRuta(rutaActual, usuario.rol, usuario.permisos_efectivos)
     : true;
+
+  useEffect(() => {
+    if (
+      !cargandoSesion &&
+      usuario &&
+      !rutaAutorizada &&
+      primeraRutaPermitida &&
+      primeraRutaPermitida !== rutaActual
+    ) {
+      router.replace(primeraRutaPermitida);
+    }
+  }, [cargandoSesion, usuario, rutaAutorizada, primeraRutaPermitida, rutaActual, router]);
 
   if (cargandoSesion || !usuario) {
     return (
@@ -819,15 +835,17 @@ export default function DisenoDashboard({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setModalTasasAbierto(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-[#003566] bg-[#EDF3FA]/80 hover:bg-[#EDF3FA] border border-[#003566]/20 transition-colors cursor-pointer"
-                title="Ajustar tasas BCV/USDT o porcentaje de recargo del día"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Ajustar</span>
-              </button>
+              {(esAdmin || tieneMod("editar_precios", false)) && (
+                <button
+                  type="button"
+                  onClick={() => setModalTasasAbierto(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-[#003566] bg-[#EDF3FA]/80 hover:bg-[#EDF3FA] border border-[#003566]/20 transition-colors cursor-pointer"
+                  title="Ajustar tasas BCV/USDT o porcentaje de recargo del día"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Ajustar</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -841,52 +859,57 @@ export default function DisenoDashboard({
 
             {/* Derecha: Acción Rápida + En vivo + Instalar PWA + Sucursal + Perfil + Campana Alertas al extremo derecho */}
             <div className="flex items-center gap-2 text-xs ml-auto">
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setMenuRapidoAbierto((prev) => !prev)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#003566] hover:bg-[#001D3D] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                  title="Accesos rápidos para registrar movimientos o ver reportes"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Acción Rápida</span>
-                </button>
-                {menuRapidoAbierto && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40"
-                      onClick={() => setMenuRapidoAbierto(false)}
-                    />
-                    <div className="absolute right-0 mt-2 w-64 z-50 bg-white rounded-2xl border border-slate-200 shadow-xl py-2 overflow-hidden">
-                      <p className="px-3.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                        Registrar movimiento
-                      </p>
-                      {[
-                        { href: "/dashboard/ventas/nueva", label: "Nueva Venta (POS)", perm: "ventas_pos", fb: true },
-                        { href: "/dashboard/administracion", label: "Nuevo Gasto Operativo", perm: "gastos", fb: esAdmin },
-                        { href: "/dashboard/finanzas/tesoreria", label: "Tesorería (Ingreso / Egreso / Cambio)", perm: "tesoreria", fb: esAdmin },
-                        { href: "/dashboard/finanzas/pagos", label: "Pagos y Nueva CxC", perm: "clientes", fb: esAdmin },
-                        { href: "/dashboard/logistica/traslados", label: "Nuevo Traslado de Inventario", perm: "traslados", fb: true },
-                        { href: "/dashboard/cierre-diario", label: "Cierre Diario de Tienda", perm: "cierre_diario", fb: true },
-                        { href: "/dashboard/finanzas/conciliacion", label: "Conciliación Bancaria", perm: "conciliacion_bancaria", fb: esAdmin },
-                        { href: "/dashboard/logistica/auditoria-inventario", label: "Auditoría Semanal y 80/20", perm: "auditoria_inventario", fb: true },
-                      ]
-                        .filter((item) => tieneMod(item.perm, item.fb))
-                        .map((item) => (
-                          <Link
-                            key={item.href}
-                            href={item.href}
-                            onClick={() => setMenuRapidoAbierto(false)}
-                            className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#000814] hover:bg-[#EDF3FA] hover:text-[#003566] transition-colors"
-                          >
-                            <Plus className="w-3.5 h-3.5 text-[#003566] shrink-0" />
-                            <span className="truncate">{item.label}</span>
-                          </Link>
-                        ))}
-                    </div>
-                  </>
-                )}
-              </div>
+              {(() => {
+                const accionesRapidas = [
+                  { href: "/dashboard/pre-notas", label: "Nueva Pre-Nota Online", perm: "pre_notas", fb: false },
+                  { href: "/dashboard/ventas/nueva", label: "Nueva Venta (POS)", perm: "ventas_pos", fb: true },
+                  { href: "/dashboard/administracion", label: "Nuevo Gasto Operativo", perm: "gastos", fb: esAdmin },
+                  { href: "/dashboard/finanzas/tesoreria", label: "Tesorería (Ingreso / Egreso / Cambio)", perm: "tesoreria", fb: esAdmin },
+                  { href: "/dashboard/finanzas/pagos", label: "Pagos y Nueva CxC", perm: "clientes", fb: esAdmin },
+                  { href: "/dashboard/logistica/traslados", label: "Nuevo Traslado de Inventario", perm: "traslados", fb: true },
+                  { href: "/dashboard/cierre-diario", label: "Cierre Diario de Tienda", perm: "cierre_diario", fb: true },
+                  { href: "/dashboard/finanzas/conciliacion", label: "Conciliación Bancaria", perm: "conciliacion_bancaria", fb: esAdmin },
+                  { href: "/dashboard/logistica/auditoria-inventario", label: "Auditoría Semanal y 80/20", perm: "auditoria_inventario", fb: true },
+                ].filter((item) => tieneMod(item.perm, item.fb));
+                if (accionesRapidas.length === 0) return null;
+                return (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setMenuRapidoAbierto((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#003566] hover:bg-[#001D3D] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                      title="Accesos rápidos para registrar movimientos o ver reportes"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Acción Rápida</span>
+                    </button>
+                    {menuRapidoAbierto && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setMenuRapidoAbierto(false)}
+                        />
+                        <div className="absolute right-0 mt-2 w-64 z-50 bg-white rounded-2xl border border-slate-200 shadow-xl py-2 overflow-hidden">
+                          <p className="px-3.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                            Registrar movimiento
+                          </p>
+                          {accionesRapidas.map((item) => (
+                            <Link
+                              key={item.href}
+                              href={item.href}
+                              onClick={() => setMenuRapidoAbierto(false)}
+                              className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#000814] hover:bg-[#EDF3FA] hover:text-[#003566] transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5 text-[#003566] shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </Link>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
               <span
                 title="Sincronización automática activa: cualquier traslado o movimiento actualiza el sistema sin reiniciar"
                 className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
@@ -1013,28 +1036,31 @@ export default function DisenoDashboard({
               )}
               {children}
             </>
+          ) : primeraRutaPermitida && primeraRutaPermitida !== rutaActual ? (
+            <div className="min-h-[50vh] flex items-center justify-center">
+              <p className="text-xs font-semibold text-slate-500 animate-pulse">
+                Abriendo tus módulos disponibles...
+              </p>
+            </div>
           ) : (
-            <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-red-200 p-8 text-center shadow-sm space-y-4">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 flex items-center justify-center text-red-600">
+            <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm space-y-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#EDF3FA] flex items-center justify-center text-[#003566]">
                 <Shield className="w-7 h-7" />
               </div>
               <div className="space-y-1">
-                <p className="text-[11px] font-black uppercase tracking-widest text-red-600">
-                  Error 403 · Acceso Restringido
-                </p>
-                <h1 className="text-lg font-black text-[#000814]">
-                  No tienes permisos para acceder a este módulo
+                <h1 className="text-base font-black text-[#000814]">
+                  No tienes módulos habilitados todavía
                 </h1>
                 <p className="text-xs text-slate-500">
-                  Si necesitas acceso a esta sección, solicítalo a Dirección desde el panel de Control de Accesos.
+                  Solicita a Dirección que active tus accesos en el panel de Control de Accesos.
                 </p>
               </div>
               <div className="pt-2">
                 <Link
-                  href={esDirector ? "/dashboard/direccion" : "/dashboard/ventas/nueva"}
+                  href={primeraRutaPermitida}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-xs font-bold shadow-sm transition-colors"
                 >
-                  Volver a mi inicio
+                  Ir a mi inicio
                 </Link>
               </div>
             </div>

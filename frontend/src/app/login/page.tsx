@@ -14,6 +14,7 @@ import {
 import LogoAlfa from "@/components/LogoAlfa";
 import ModalRecuperarClave from "@/components/ModalRecuperarClave";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { obtenerPrimeraRutaPermitida } from "@/lib/permisos";
 import { ErrorApi } from "@/servicios/api";
 
 export default function PaginaLogin() {
@@ -31,7 +32,7 @@ export default function PaginaLogin() {
   useEffect(() => {
     if (!cargandoSesion && usuario) {
       router.replace(
-        usuario.rol === "DIRECTOR" ? "/dashboard/direccion" : "/dashboard/tasas"
+        obtenerPrimeraRutaPermitida(usuario.rol, usuario.permisos_efectivos)
       );
     }
   }, [usuario, cargandoSesion, router]);
@@ -49,7 +50,6 @@ export default function PaginaLogin() {
     setEnviando(true);
     try {
       await iniciarSesion(nombreUsuario.trim(), clave);
-      router.replace("/dashboard/tasas");
     } catch (err) {
       if (err instanceof ErrorApi) {
         if (err.estado === 423) {

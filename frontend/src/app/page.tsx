@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { usarSesion } from "@/contexto/SesionContexto";
+import { obtenerPrimeraRutaPermitida } from "@/lib/permisos";
 
 export default function PaginaInicio() {
   const { usuario, cargandoSesion } = usarSesion();
@@ -12,7 +13,7 @@ export default function PaginaInicio() {
     if (cargandoSesion) return;
     if (usuario) {
       router.replace(
-        usuario.rol === "DIRECTOR" ? "/dashboard/direccion" : "/dashboard/tasas"
+        obtenerPrimeraRutaPermitida(usuario.rol, usuario.permisos_efectivos)
       );
     } else {
       router.replace("/login");
