@@ -876,10 +876,41 @@ def _construir_lista_precios(
         if categoria and categoria.strip().lower() not in cat_item.lower():
             continue
 
-        modelo_base = (eq.modelo or (art.descripcion if art else "") or "Equipo").strip()
-        caract = (getattr(eq, "configuracion", "") or "").strip()
-        if caract and caract.lower() in modelo_base.lower():
-            caract = ""
+        marca_raw = (getattr(eq, "marca", "") or "").strip()
+        modelo_raw = (eq.modelo or (art.descripcion if art else "") or "Equipo").strip()
+        if marca_raw and marca_raw.lower() not in modelo_raw.lower():
+            modelo_base = f"{marca_raw} {modelo_raw}".strip()
+        else:
+            modelo_base = modelo_raw
+
+        partes_caract: list[str] = []
+        proc_raw = (getattr(eq, "procesador", "") or "").strip()
+        if proc_raw and proc_raw.lower() not in modelo_base.lower():
+            partes_caract.append(proc_raw)
+
+        conf_raw = (getattr(eq, "configuracion", "") or "").strip()
+        if not conf_raw:
+            ram_gb = getattr(eq, "ram_gb", None)
+            ssd_gb = getattr(eq, "ssd_gb", None)
+            sub_hw: list[str] = []
+            if ram_gb:
+                sub_hw.append(f"{ram_gb}GB RAM")
+            if ssd_gb:
+                sub_hw.append(f"{ssd_gb}GB SSD")
+            conf_raw = " / ".join(sub_hw)
+        if conf_raw and conf_raw.lower() not in modelo_base.lower():
+            partes_caract.append(conf_raw)
+
+        texto_acum = f"{modelo_base} {' '.join(partes_caract)}".lower()
+        pant_raw = (getattr(eq, "pantalla_pulgadas", "") or "").strip()
+        if pant_raw and pant_raw.lower() not in texto_acum and pant_raw != '14"':
+            partes_caract.append(f"Pantalla {pant_raw}")
+        if bool(getattr(eq, "es_tactil", False)) and "táctil" not in texto_acum and "tactil" not in texto_acum:
+            partes_caract.append("Táctil")
+        if bool(getattr(eq, "tiene_grafica_dedicada", False)) and "gráfica" not in texto_acum and "grafica" not in texto_acum:
+            partes_caract.append("Gráfica Dedicada")
+
+        caract = " · ".join(partes_caract)
         descripcion_completa = f"{modelo_base} · {caract}" if caract else modelo_base
 
         p_promo = Decimal(str(eq.precio_promo_usd or 0))

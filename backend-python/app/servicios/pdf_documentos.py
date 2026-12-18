@@ -334,6 +334,7 @@ def generar_pdf_lista_precios(
             fecha_texto=f"Emisión: {fecha_emision.isoformat()}",
             subtitulo_der=sub_der,
             pagina=num_pag,
+            sucursal_nombre=sucursal_nombre,
         )
         # Encabezado de tabla claro (#F3F4F6)
         pdf.setFillColorRGB(0.953, 0.957, 0.965)
