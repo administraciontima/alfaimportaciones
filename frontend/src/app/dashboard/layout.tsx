@@ -835,7 +835,9 @@ export default function DisenoDashboard({
                 </div>
               )}
 
-              {(esAdmin || tieneMod("editar_precios", false)) && (
+              {(esAdmin ||
+                tieneMod("editar_precios", false) ||
+                Boolean(usuario.permisos_efectivos?.includes("tasas_diarias:editar"))) && (
                 <button
                   type="button"
                   onClick={() => setModalTasasAbierto(true)}
