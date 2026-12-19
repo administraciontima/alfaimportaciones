@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Edit3,
   Eye,
   FileText,
@@ -124,6 +126,114 @@ const fmtUsd = (v: number | null | undefined) =>
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       })}`;
+
+function fmtVencimientoWa(iso: string | null | undefined): string {
+  if (!iso) return "48 horas";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+function formatearWhatsAppPreNota(pn: PreNotaItem): string {
+  const esPasillo = pn.origen_venta === "PASILLO";
+  const etiquetaAsesor = esPasillo ? "Asesor (Pasillo)" : "Asesor Online (Lead)";
+  const cedulaExtra = pn.tiene_foto_cedula ? " *(Foto cargada en sistema ✅)*" : "";
+
+  const pagos = Array.isArray(pn.pagos_estimados) ? pn.pagos_estimados : [];
+  let formaPago = (pn.forma_pago_estimada || "").trim();
+  if (!formaPago) {
+    if (pn.usa_cashea) {
+      formaPago = pn.numero_orden_cashea
+        ? `Cashea (Orden ${pn.numero_orden_cashea})`
+        : "Cashea";
+    } else if (pagos.length > 1) {
+      formaPago = "Mixto";
+    } else if (pagos.length === 1) {
+      formaPago = pagos[0].metodo || "Contado";
+    } else {
+      formaPago = "Contado";
+    }
+  } else if (pn.usa_cashea && pn.numero_orden_cashea && !formaPago.includes(pn.numero_orden_cashea)) {
+    formaPago = `${formaPago} (Orden ${pn.numero_orden_cashea})`;
+  }
+
+  const mEntRaw = (pn.metodo_entrega || "Tienda").trim().toUpperCase();
+  const de = pn.datos_entrega || {};
+  let tipoEntrega = "Retiro en Tienda";
+  let detalleEntrega = "Retira directo en mostrador";
+  if (mEntRaw === "DELIVERY") {
+    tipoEntrega = "Delivery";
+    const partes = [
+      de.direccion,
+      de.zona_municipio,
+      de.punto_referencia ? `Ref: ${de.punto_referencia}` : "",
+      de.horario_instrucciones ? `Horario: ${de.horario_instrucciones}` : "",
+    ].filter(Boolean);
+    detalleEntrega = partes.join(" · ") || "Delivery coordinado con cliente";
+  } else if (mEntRaw === "ENVIO" || mEntRaw === "ENVÍO") {
+    tipoEntrega = "Envío Nacional";
+    const partes = [
+      de.empresa_envio,
+      de.estado_ciudad,
+      de.agencia_oficina ? `Agencia: ${de.agencia_oficina}` : "",
+      de.modalidad,
+    ].filter(Boolean);
+    detalleEntrega = partes.join(" · ") || "Envío nacional por agencia";
+  }
+
+  const tienePagoReportado = pagos.length > 0 || Boolean(pn.tiene_foto_comprobante);
+  const estadoPago = tienePagoReportado ? "Por verificar en caja" : "Sin pago previo";
+  const resumenPagos =
+    pagos.length > 0
+      ? pagos
+          .map(
+            (p) =>
+              `$${Number(p.monto_usd || 0).toFixed(2)} — ${p.metodo || "Pago"}${
+                p.referencia ? ` — Ref: ${p.referencia}` : ""
+              }`
+          )
+          .join(" | ")
+      : "N/A";
+  const captureExtra = pn.tiene_foto_comprobante ? " *(Capture en sistema ✅)*" : "";
+  const obs = (pn.observaciones_online || "").trim() || "Sin observaciones";
+
+  return [
+    "📋 *NUEVA PRE-NOTA CARGADA — ALFA IMPORTACIONES*",
+    "━━━━━━━━━━━━━━━━━━━━",
+    `🔖 *Código:* ${pn.codigo}`,
+    `🏪 *Tienda Destino:* ${pn.sucursal_destino_nombre || "Tienda"}`,
+    `👤 *${etiquetaAsesor}:* ${pn.asesor_online_nombre || "Asesor"}`,
+    `⏳ *Vigencia:* 48 horas (Vence: ${fmtVencimientoWa(pn.vence_en)})`,
+    "",
+    "*DATOS DEL CLIENTE*",
+    `• *Nombre:* ${pn.cliente_nombre || "N/A"}`,
+    `• *Cédula:* ${pn.cliente_cedula || "N/A"}${cedulaExtra}`,
+    `• *Teléfono:* ${pn.cliente_telefono || "N/A"}`,
+    "",
+    "*EQUIPO Y OFERTA*",
+    `• *Modelo Ofrecido:* ${pn.modelo_ofrecido_actual || pn.modelo_ofrecido_original || "N/A"}`,
+    `• *Precio Ofrecido:* $${Number(pn.precio_ofrecido_actual_usd || 0).toFixed(2)}`,
+    `• *Forma de Pago:* ${formaPago}`,
+    "",
+    "*MODALIDAD DE ENTREGA*",
+    `• *Tipo:* ${tipoEntrega}`,
+    `• *Detalle:* ${detalleEntrega}`,
+    "",
+    "*PAGO REPORTADO (Si aplica)*",
+    `• *Estado:* ${estadoPago}`,
+    `• *Monto y Ref:* ${resumenPagos}${captureExtra}`,
+    "",
+    "📝 *Observaciones / Promesas al cliente:*",
+    obs,
+    "━━━━━━━━━━━━━━━━━━━━",
+    "⚠️ _Cargar en POS usando el código de Pre-Nota y asignar el Serial físico al entregar._",
+  ].join("\n");
+}
 
 const fmtRestante = (seg: number) => {
   if (seg <= 0) return "Vencida";
@@ -515,6 +625,19 @@ export default function PaginaPreNotasVenta() {
       await cargarTodo();
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "Error cambiando vigencia.");
+    }
+  };
+
+  const [pnCopiadaId, setPnCopiadaId] = useState<number | null>(null);
+
+  const copiarWhatsApp = async (pn: PreNotaItem) => {
+    try {
+      await navigator.clipboard.writeText(formatearWhatsAppPreNota(pn));
+      setPnCopiadaId(pn.id);
+      setMensaje(`Resumen WhatsApp de ${pn.codigo} copiado al portapapeles.`);
+      setTimeout(() => setPnCopiadaId((prev) => (prev === pn.id ? null : prev)), 2500);
+    } catch {
+      setError("No se pudo copiar el mensaje al portapapeles.");
     }
   };
 
@@ -1329,6 +1452,22 @@ export default function PaginaPreNotasVenta() {
                                 <Eye className="w-3 h-3" /> Pago
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => void copiarWhatsApp(pn)}
+                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Copiar formato para WhatsApp"
+                            >
+                              {pnCopiadaId === pn.id ? (
+                                <>
+                                  <Check className="w-3 h-3" /> Copiado
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" /> WhatsApp
+                                </>
+                              )}
+                            </button>
                             {pn.estado === "PENDIENTE" && (
                               <>
                                 <button
@@ -1514,6 +1653,22 @@ export default function PaginaPreNotasVenta() {
                                 <Eye className="w-3 h-3" /> Pago
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => void copiarWhatsApp(pn)}
+                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Copiar formato para WhatsApp"
+                            >
+                              {pnCopiadaId === pn.id ? (
+                                <>
+                                  <Check className="w-3 h-3" /> Copiado
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" /> WhatsApp
+                                </>
+                              )}
+                            </button>
                             <button
                               type="button"
                               onClick={() => void abrirHistorial(pn.id)}
