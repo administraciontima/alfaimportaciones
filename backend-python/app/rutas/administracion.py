@@ -51,7 +51,7 @@ from app.modelos_finanzas import (
 )
 from app.rutas.logistica import generar_correlativo
 from app.rutas.tasas import obtener_fecha_hoy
-from app.seguridad import requerir_admin, requerir_direccion_lectura
+from app.seguridad import obtener_usuario_actual, requerir_admin, requerir_direccion_lectura
 from app.servicios.contabilidad import crear_asiento_contable
 from app.servicios.limpieza_simulacion import limpiar_datos_simulacion
 from app.servicios.nomina_calculo import calcular_nomina_quincena
@@ -2024,16 +2024,32 @@ def _esquema_comision_por_defecto(rol: str) -> tuple[str, Decimal]:
 @enrutador.post("/nominas/nuevo-ingreso", status_code=status.HTTP_201_CREATED)
 def registrar_nuevo_ingreso_unificado(
     datos: NuevoIngresoPersonalEntrada,
-    usuario_actual: Usuario = Depends(requerir_admin),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     """
     Registro unificado de nuevo ingreso: crea (o actualiza/vincula) en un solo paso
     el perfil de sistema (opcional) y la ficha laboral/nómina/comisiones del colaborador.
     """
-    from app.seguridad import generar_hash_clave
+    from app.seguridad import ROLES_ADMINISTRATIVOS, generar_hash_clave
+    from app.utils.permisos import usuario_tiene_permiso
+
+    if not (
+        usuario_tiene_permiso(usuario_actual, "usuarios_permisos", modo="editar")
+        or usuario_tiene_permiso(usuario_actual, "gestion_laboral", modo="editar")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso para registrar nuevos ingresos de personal.",
+        )
 
     rol_norm = datos.rol.strip().upper()
+    roles_adm_vals = {getattr(r, "value", str(r)) for r in ROLES_ADMINISTRATIVOS}
+    if rol_norm in roles_adm_vals and usuario_actual.rol not in roles_adm_vals:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo Dirección o Administración pueden crear o editar cuentas con rol administrativo.",
+        )
     correo_norm = datos.correo.strip().lower() or None
     usuario_norm = datos.usuario.strip() or None
 

@@ -608,6 +608,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/contabilidad/utilidades", "reparto_utilidades"),
     ("/api/contabilidad", "gestion_contable"),
     ("/api/admin/fiscal", "gestion_fiscal"),
+    ("/api/admin/nominas/nuevo-ingreso", ("usuarios_permisos", "gestion_laboral")),
     ("/api/admin/nominas", "gestion_laboral"),
     ("/api/admin/gastos", "gastos"),
     ("/api/admin/cxp", "gastos"),

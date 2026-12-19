@@ -18,6 +18,7 @@ from app.seguridad import (
     obtener_usuario_actual,
     requerir_roles,
 )
+from app.utils.permisos import require_permission
 
 
 enrutador = APIRouter(prefix="/api", tags=["Usuarios y Sucursales"])
@@ -111,7 +112,7 @@ def listar_usuarios(
     rol: RolUsuario | None = Query(default=None),
     activo: bool | None = Query(default=None),
     tiene_acceso: bool | None = Query(default=None),
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    _usuario: Usuario = Depends(require_permission("usuarios_permisos", modo="ver")),
     bd: Session = Depends(obtener_bd),
 ) -> list[UsuarioSalida]:
     consulta = bd.query(Usuario).options(joinedload(Usuario.sucursal))
@@ -128,9 +129,18 @@ def listar_usuarios(
 @enrutador.post("/usuarios", response_model=UsuarioSalida, status_code=status.HTTP_201_CREATED)
 def crear_usuario(
     datos: UsuarioCrearEntrada,
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(require_permission("usuarios_permisos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> UsuarioSalida:
+    roles_adm_vals = {getattr(r, "value", str(r)) for r in ROLES_ADMINISTRATIVOS}
+    if (
+        datos.rol.value in roles_adm_vals
+        and usuario_actual.rol not in roles_adm_vals
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo Dirección o Administración pueden crear usuarios con rol administrativo.",
+        )
     tiene_acceso = bool(datos.tiene_acceso)
     usuario_acceso: str | None = None
     correo_normalizado: str | None = None
@@ -228,7 +238,7 @@ def crear_usuario(
 def actualizar_usuario(
     usuario_id: int,
     datos: UsuarioActualizarEntrada,
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(require_permission("usuarios_permisos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> UsuarioSalida:
     usuario = (
@@ -247,6 +257,15 @@ def actualizar_usuario(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No puedes quitar el acceso al sistema a tu propia cuenta activa.",
+        )
+
+    roles_adm_vals = {getattr(r, "value", str(r)) for r in ROLES_ADMINISTRATIVOS}
+    if usuario_actual.rol not in roles_adm_vals and (
+        usuario.rol in roles_adm_vals or datos.rol.value in roles_adm_vals
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo Dirección o Administración pueden modificar cuentas administrativas.",
         )
 
     if datos.sucursal_id is not None:
@@ -339,7 +358,7 @@ def actualizar_usuario(
 def cambiar_estado_usuario(
     usuario_id: int,
     datos: UsuarioEstadoEntrada,
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(require_permission("usuarios_permisos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> UsuarioSalida:
     usuario = (
@@ -449,7 +468,7 @@ def eliminar_colaborador(
 def restablecer_clave_usuario(
     usuario_id: int,
     payload: dict | None = None,
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(require_permission("usuarios_permisos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, object]:
     """Genera una contraseña temporal segura (12 caracteres), desbloquea la cuenta y exige cambio al iniciar sesión."""
@@ -545,7 +564,7 @@ def restablecer_clave_usuario(
 def desbloquear_acceso_usuario(
     usuario_id: int,
     payload: dict | None = None,
-    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(require_permission("usuarios_permisos", modo="editar")),
     bd: Session = Depends(obtener_bd),
 ) -> dict:
     """Desbloquea una cuenta bloqueada tras 5 intentos fallidos y opcionalmente asigna clave temporal. Solo ADMIN."""
