@@ -615,9 +615,11 @@ def resolver_claves_modulo_api(ruta: str, metodo: str = "GET") -> tuple[str, ...
     ruta_l = (ruta or "").strip().lower()
     metodo_u = (metodo or "GET").upper()
 
-    # Acciones especiales de anulación
+    # Acciones especiales de anulación y corrección
     if ruta_l.startswith("/api/ventas/") and ruta_l.endswith("/anular"):
         return ("anular_operaciones",)
+    if ruta_l.startswith("/api/ventas/") and ruta_l.endswith("/corregir"):
+        return None
 
     # Consultas GET compartidas (dropdowns / topbar): no bloquear por módulo
     if metodo_u in {"GET", "HEAD", "OPTIONS"}:

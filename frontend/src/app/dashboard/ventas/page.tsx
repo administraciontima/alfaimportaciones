@@ -47,7 +47,10 @@ export default function PaginaHistorialVentas() {
   const { usuario } = usarSesion();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
   const esAsesora = usuario?.rol === "ASESORA";
-  const esDireccion = usuario?.rol === "DIRECCION";
+  const puedeCorregir =
+    usuario?.rol === "DIRECCION" ||
+    usuario?.rol === "LIDER_VENTAS" ||
+    usuario?.rol === "LIDER";
   const [tabActiva, setTabActiva] = useState<"historial" | "apartados">("historial");
   const [conteoApartados, setConteoApartados] = useState<number>(0);
   const [ventas, setVentas] = useState<VentaResumen[]>([]);
@@ -510,7 +513,7 @@ export default function PaginaHistorialVentas() {
                             <RotateCcw className="w-3.5 h-3.5" />
                             Garantía / Cambio
                           </Link>
-                          {esDireccion && (
+                          {puedeCorregir && (
                             <button
                               type="button"
                               onClick={() => abrirModalCorregir(v)}

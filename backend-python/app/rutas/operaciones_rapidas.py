@@ -127,7 +127,9 @@ class VentaCorreccionEntrada(BaseModel):
 def corregir_venta_direccion(
     venta_id: int,
     datos: VentaCorreccionEntrada,
-    usuario_actual: Usuario = Depends(requerir_roles(RolUsuario.DIRECCION)),
+    usuario_actual: Usuario = Depends(
+        requerir_roles(RolUsuario.DIRECCION, RolUsuario.LIDER_VENTAS, RolUsuario.LIDER)
+    ),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     venta = (
