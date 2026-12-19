@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   Edit3,
+  ExternalLink,
   Eye,
   FileText,
   History,
@@ -512,6 +513,7 @@ export default function PaginaPreNotasVenta() {
         }),
       });
 
+      let fotoCedulaOk = Boolean(creada.tiene_foto_cedula);
       if (fotoFile) {
         const token = obtenerToken();
         const fd = new FormData();
@@ -521,11 +523,14 @@ export default function PaginaPreNotasVenta() {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: fd,
         });
-        if (!rFoto.ok) {
+        if (rFoto.ok) {
+          fotoCedulaOk = true;
+        } else {
           setError("Pre-Nota creada, pero hubo un problema subiendo la foto de cédula.");
         }
       }
 
+      let fotoCompOk = Boolean(creada.tiene_foto_comprobante);
       if (compFile) {
         const token = obtenerToken();
         const fdComp = new FormData();
@@ -535,12 +540,21 @@ export default function PaginaPreNotasVenta() {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: fdComp,
         });
-        if (!rComp.ok) {
+        if (rComp.ok) {
+          fotoCompOk = true;
+        } else {
           setError("Pre-Nota creada, pero hubo un problema subiendo el comprobante de pago.");
         }
       }
 
+      const creadaFinal: PreNotaItem = {
+        ...creada,
+        tiene_foto_cedula: fotoCedulaOk,
+        tiene_foto_comprobante: fotoCompOk,
+      };
       setMensaje(`Pre-Nota ${creada.codigo} creada (vigente por 48 horas).`);
+      setCopiadoModalWa(false);
+      setPnConfirmWa({ pn: creadaFinal, titulo: `Pre-Nota ${creada.codigo} creada con éxito` });
       setClienteNombre("");
       setClienteCedula("");
       setClienteTelefono("");
@@ -592,7 +606,7 @@ export default function PaginaPreNotasVenta() {
     if (!pnEditar) return;
     setError(null);
     try {
-      await solicitarApi(`/api/pre-notas/${pnEditar.id}`, {
+      const actualizada = await solicitarApi<PreNotaItem>(`/api/pre-notas/${pnEditar.id}`, {
         method: "PATCH",
         body: JSON.stringify({
           modelo_ofrecido_actual: edModelo.trim(),
@@ -605,6 +619,11 @@ export default function PaginaPreNotasVenta() {
       });
       setMensaje(`Pre-Nota ${pnEditar.codigo} actualizada (oferta original intacta en historial).`);
       setPnEditar(null);
+      setCopiadoModalWa(false);
+      setPnConfirmWa({
+        pn: actualizada,
+        titulo: `Pre-Nota ${actualizada.codigo} actualizada`,
+      });
       await cargarTodo();
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "No se pudo actualizar la Pre-Nota.");
@@ -629,6 +648,8 @@ export default function PaginaPreNotasVenta() {
   };
 
   const [pnCopiadaId, setPnCopiadaId] = useState<number | null>(null);
+  const [pnConfirmWa, setPnConfirmWa] = useState<{ pn: PreNotaItem; titulo: string } | null>(null);
+  const [copiadoModalWa, setCopiadoModalWa] = useState(false);
 
   const copiarWhatsApp = async (pn: PreNotaItem) => {
     try {
@@ -1452,24 +1473,24 @@ export default function PaginaPreNotasVenta() {
                                 <Eye className="w-3 h-3" /> Pago
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => void copiarWhatsApp(pn)}
-                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
-                              title="Copiar formato para WhatsApp"
-                            >
-                              {pnCopiadaId === pn.id ? (
-                                <>
-                                  <Check className="w-3 h-3" /> Copiado
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" /> WhatsApp
-                                </>
-                              )}
-                            </button>
                             {pn.estado === "PENDIENTE" && (
                               <>
+                                <button
+                                  type="button"
+                                  onClick={() => void copiarWhatsApp(pn)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                                  title="Copiar Aviso para Tienda (WhatsApp)"
+                                >
+                                  {pnCopiadaId === pn.id ? (
+                                    <>
+                                      <Check className="w-3 h-3" /> Copiado
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" /> Copiar Aviso (WhatsApp)
+                                    </>
+                                  )}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => abrirEditar(pn)}
@@ -1653,22 +1674,24 @@ export default function PaginaPreNotasVenta() {
                                 <Eye className="w-3 h-3" /> Pago
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => void copiarWhatsApp(pn)}
-                              className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
-                              title="Copiar formato para WhatsApp"
-                            >
-                              {pnCopiadaId === pn.id ? (
-                                <>
-                                  <Check className="w-3 h-3" /> Copiado
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" /> WhatsApp
-                                </>
-                              )}
-                            </button>
+                            {pn.estado === "PENDIENTE" && (
+                              <button
+                                type="button"
+                                onClick={() => void copiarWhatsApp(pn)}
+                                className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                                title="Copiar Aviso para Tienda (WhatsApp)"
+                              >
+                                {pnCopiadaId === pn.id ? (
+                                  <>
+                                    <Check className="w-3 h-3" /> Copiado
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" /> Copiar Aviso (WhatsApp)
+                                  </>
+                                )}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => void abrirHistorial(pn.id)}
@@ -1936,6 +1959,81 @@ export default function PaginaPreNotasVenta() {
               </button>
             </div>
             <img src={fotoAmpliada.url} alt={fotoAmpliada.titulo} className="w-full max-h-[70vh] object-contain rounded-xl border" />
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmación post-creación / edición con Aviso para Tienda (WhatsApp) */}
+      {pnConfirmWa && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setPnConfirmWa(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-emerald-50">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <h3 className="text-sm font-black text-emerald-950">{pnConfirmWa.titulo}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPnConfirmWa(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-600">
+                Comparte este aviso en el grupo o chat de la tienda destino para agilizar la atención en mostrador:
+              </p>
+              <pre className="whitespace-pre-wrap font-sans text-xs bg-slate-50 border border-slate-200 rounded-xl p-3.5 max-h-72 overflow-y-auto text-slate-800 leading-relaxed">
+                {formatearWhatsAppPreNota(pnConfirmWa.pn)}
+              </pre>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(
+                        formatearWhatsAppPreNota(pnConfirmWa.pn)
+                      );
+                      setCopiadoModalWa(true);
+                      setTimeout(() => setCopiadoModalWa(false), 2500);
+                    } catch {
+                      setError("No se pudo copiar al portapapeles.");
+                    }
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+                >
+                  {copiadoModalWa ? (
+                    <>
+                      <Check className="w-4 h-4" /> ¡Aviso Copiado!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4" /> Copiar Aviso para WhatsApp
+                    </>
+                  )}
+                </button>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(
+                    formatearWhatsAppPreNota(pnConfirmWa.pn)
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 bg-white hover:bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Abrir en WhatsApp
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       )}
