@@ -67,9 +67,10 @@ export default function PaginaHistorialVentas() {
   const [procesando, setProcesando] = useState(false);
   const [exportandoExcel, setExportandoExcel] = useState(false);
 
-  // Modal Corregir Venta (DIRECCION)
+  // Modal Corregir Venta (DIRECCION / LIDER_VENTAS)
   const [ventaCorregir, setVentaCorregir] = useState<VentaResumen | null>(null);
   const [corrAsesorId, setCorrAsesorId] = useState<string>("");
+  const [corrOrigenVenta, setCorrOrigenVenta] = useState<"LEAD" | "PASILLO">("PASILLO");
   const [corrNota, setCorrNota] = useState<string>("");
   const [corrPagos, setCorrPagos] = useState<
     Array<{
@@ -143,6 +144,7 @@ export default function PaginaHistorialVentas() {
     setVentaCorregir(v);
     const asesorMatch = operativos.find((o) => o.nombre === v.asesor);
     setCorrAsesorId(asesorMatch ? String(asesorMatch.id) : "");
+    setCorrOrigenVenta(v.origen_venta === "LEAD" ? "LEAD" : "PASILLO");
     setCorrNota(v.nota || "");
     setCorrPagos(
       (v.pagos || [])
@@ -171,8 +173,9 @@ export default function PaginaHistorialVentas() {
       await solicitarApi(`/api/ventas/${ventaCorregir.id}/corregir`, {
         method: "PATCH",
         body: JSON.stringify({
-          asesor_id: corrAsesorId ? Number(corrAsesorId) : null,
+          asesor_id: corrAsesorId && corrAsesorId !== "__NINGUNO__" ? Number(corrAsesorId) : null,
           limpiar_asesor: corrAsesorId === "__NINGUNO__",
+          origen_venta: corrOrigenVenta,
           nota: corrNota,
           pagos: corrPagos.map((p) => ({
             pago_id: p.pago_id,
@@ -571,6 +574,35 @@ export default function PaginaHistorialVentas() {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Canal de Venta (Lead / Pasillo)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCorrOrigenVenta("LEAD")}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      corrOrigenVenta === "LEAD"
+                        ? "bg-[#003566] text-white border-[#003566] shadow-xs"
+                        : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    Leads / Redes (8%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCorrOrigenVenta("PASILLO")}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      corrOrigenVenta === "PASILLO"
+                        ? "bg-[#003566] text-white border-[#003566] shadow-xs"
+                        : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    Pasillo / Tienda (5%)
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">

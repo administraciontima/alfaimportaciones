@@ -44,6 +44,7 @@ from app.modelos_finanzas import (
     ExtractoBancario,
     InstrumentoFinanciero,
     MonedaInstrumento,
+    OrigenVenta,
     Pago,
     TipoCuentaPorCobrar,
     TipoDocumentoPago,
@@ -52,6 +53,7 @@ from app.modelos_finanzas import (
 )
 from app.modelos_logistica import Equipo, EstadoEquipo, Tercero, TipoTercero
 from app.rutas.administracion import registrar_auditoria
+from app.servicios.contabilidad import crear_asiento_contable
 from app.rutas.catalogo import (
     construir_articulo_salida,
     obtener_contexto_tasa,
@@ -119,8 +121,32 @@ class PagoCorreccionEntrada(BaseModel):
 class VentaCorreccionEntrada(BaseModel):
     asesor_id: int | None = None
     limpiar_asesor: bool = False
+    origen_venta: Literal["LEAD", "PASILLO"] | None = None
     nota: str | None = Field(default=None, max_length=1000)
     pagos: list[PagoCorreccionEntrada] = Field(default_factory=list)
+
+
+def _calcular_comision_venta_usd(
+    asesor_obj: Usuario | None,
+    origen_str: str | None,
+    total_vta_usd: Decimal,
+) -> Decimal:
+    if asesor_obj is None or total_vta_usd <= 0:
+        return Decimal("0.00")
+    orig = (origen_str or OrigenVenta.PASILLO.value).strip().upper()
+    pct_com = Decimal("0")
+    if orig == OrigenVenta.LEAD.value:
+        pct_val = getattr(asesor_obj, "comision_lead_pct", None)
+        pct_com = (Decimal(str(pct_val)) / Decimal("100")) if pct_val is not None else Decimal("0.08")
+    elif asesor_obj.rol in (
+        RolUsuario.ENCARGADO_TIENDA.value,
+        RolUsuario.LIDER.value,
+        RolUsuario.LIDER_VENTAS.value,
+        RolUsuario.ASESORA.value,
+    ):
+        pct_val = getattr(asesor_obj, "comision_pasillo_pct", None)
+        pct_com = (Decimal(str(pct_val)) / Decimal("100")) if pct_val is not None else Decimal("0.05")
+    return (total_vta_usd * pct_com).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 @enrutador.patch("/ventas/{venta_id}/corregir")
@@ -146,8 +172,12 @@ def corregir_venta_direccion(
             detail="No se puede corregir una venta que ya está anulada.",
         )
 
+    origen_anterior = (getattr(venta, "origen_venta", None) or OrigenVenta.PASILLO.value).strip().upper()
+    asesor_anterior = venta.asesor
+
     anterior: dict[str, Any] = {
         "asesor_id": venta.asesor_id,
+        "origen_venta": origen_anterior,
         "nota": venta.nota,
         "pagos": [
             {
@@ -161,16 +191,60 @@ def corregir_venta_direccion(
         ],
     }
 
+    asesor_nuevo = asesor_anterior
     if datos.limpiar_asesor:
         venta.asesor_id = None
+        asesor_nuevo = None
     elif datos.asesor_id is not None:
         asesor = bd.query(Usuario).filter(Usuario.id == datos.asesor_id).first()
         if asesor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asesor no encontrado.")
         venta.asesor_id = asesor.id
+        asesor_nuevo = asesor
+
+    origen_nuevo = origen_anterior
+    if datos.origen_venta is not None:
+        origen_nuevo = datos.origen_venta.strip().upper()
+        venta.origen_venta = origen_nuevo
 
     if datos.nota is not None:
         venta.nota = datos.nota.strip()
+
+    # Ajuste contable automático de comisión si cambió el canal (LEAD <-> PASILLO) o el asesor
+    if (origen_nuevo != origen_anterior) or (
+        (asesor_nuevo.id if asesor_nuevo else None) != (asesor_anterior.id if asesor_anterior else None)
+    ):
+        total_vta_usd = Decimal(str(venta.total_promo_usd or 0))
+        com_ant = _calcular_comision_venta_usd(asesor_anterior, origen_anterior, total_vta_usd)
+        com_nva = _calcular_comision_venta_usd(asesor_nuevo, origen_nuevo, total_vta_usd)
+        diff_com = (com_nva - com_ant).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if diff_com > 0:
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario_actual,
+                fecha_op=obtener_fecha_hoy(),
+                descripcion=f"Ajuste comisión venta {venta.numero_venta} ({origen_anterior} → {origen_nuevo})",
+                origen_tipo="AJUSTE_COMISION_VENTA",
+                origen_id=venta.id,
+                lineas=[
+                    {"cuenta_codigo": "6.1.01", "debe_usd": diff_com, "haber_usd": Decimal("0"), "nota": f"Ajuste comisión (+) {venta.numero_venta}"},
+                    {"cuenta_codigo": "2.1.02", "debe_usd": Decimal("0"), "haber_usd": diff_com, "nota": f"Ajuste comisión por pagar {venta.numero_venta}"},
+                ],
+            )
+        elif diff_com < 0:
+            diff_abs = abs(diff_com)
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario_actual,
+                fecha_op=obtener_fecha_hoy(),
+                descripcion=f"Ajuste comisión venta {venta.numero_venta} ({origen_anterior} → {origen_nuevo})",
+                origen_tipo="AJUSTE_COMISION_VENTA",
+                origen_id=venta.id,
+                lineas=[
+                    {"cuenta_codigo": "2.1.02", "debe_usd": diff_abs, "haber_usd": Decimal("0"), "nota": f"Reverso parcial comisión {venta.numero_venta}"},
+                    {"cuenta_codigo": "6.1.01", "debe_usd": Decimal("0"), "haber_usd": diff_abs, "nota": f"Ajuste comisión (-) {venta.numero_venta}"},
+                ],
+            )
 
     pagos_map = {p.id: p for p in venta.pagos if not p.anulado}
     for item in datos.pagos:
@@ -207,6 +281,7 @@ def corregir_venta_direccion(
 
     nuevo: dict[str, Any] = {
         "asesor_id": venta.asesor_id,
+        "origen_venta": origen_nuevo,
         "nota": venta.nota,
         "pagos": [
             {
@@ -234,6 +309,7 @@ def corregir_venta_direccion(
         "ok": True,
         "venta_id": venta.id,
         "numero_venta": venta.numero_venta,
+        "origen_venta": origen_nuevo,
         "mensaje": f"Nota {venta.numero_venta} corregida correctamente.",
     }
 

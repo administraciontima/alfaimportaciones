@@ -148,12 +148,23 @@ def test_corregir_venta_direccion(cliente: TestClient) -> None:
         headers=headers,
         json={
             "asesor_id": asesor_id,
+            "origen_venta": "LEAD",
             "nota": "Nota corregida",
             "pagos": [{"pago_id": pago_id, "instrumento_id": inst2_id, "referencia": "REF-NEW"}],
         },
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["ok"] is True
+    assert resp.json()["origen_venta"] == "LEAD"
+
+    # Revertir de LEAD a PASILLO y confirmar persistencia
+    resp2 = cliente.patch(
+        f"/api/ventas/{venta_id}/corregir",
+        headers=headers,
+        json={"origen_venta": "PASILLO"},
+    )
+    assert resp2.status_code == 200, resp2.text
+    assert resp2.json()["origen_venta"] == "PASILLO"
 
 
 def test_cxc_manual_editar_y_excel(cliente: TestClient) -> None:
