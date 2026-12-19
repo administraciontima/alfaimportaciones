@@ -23,7 +23,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { usarSesion } from "@/contexto/SesionContexto";
-import { ErrorApi, URL_BASE_API, obtenerToken, solicitarApi } from "@/servicios/api";
+import { ErrorApi, URL_BASE_API, abrirPdfEnPestanaApi, obtenerToken, solicitarApi } from "@/servicios/api";
 
 interface SucursalItem {
   id: number;
@@ -1471,6 +1471,18 @@ export default function PaginaPreNotasVenta() {
                                 title="Ver comprobante de pago"
                               >
                                 <Eye className="w-3 h-3" /> Pago
+                              </button>
+                            )}
+                            {(pn.metodo_entrega === "ENVIO" || pn.metodo_entrega === "DELIVERY") && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void abrirPdfEnPestanaApi(`/api/pre-notas/${pn.id}/etiqueta-envio`)
+                                }
+                                className="px-2 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-600 hover:text-white text-red-700 font-bold cursor-pointer inline-flex items-center gap-1"
+                                title="Imprimir Etiqueta de Envío FRÁGIL (Hoja Carta)"
+                              >
+                                <FileText className="w-3 h-3" /> Envío Frágil
                               </button>
                             )}
                             {pn.estado === "PENDIENTE" && (

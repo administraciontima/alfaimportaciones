@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
@@ -739,3 +739,41 @@ def obtener_historial_prenota(
     verificar_y_vencer_prenota(bd, pn)
     bd.commit()
     return serializar_prenota(pn, incluir_historial=True, incluir_comparativa_venta=True)
+
+
+@enrutador.get("/{pre_nota_id}/etiqueta-envio")
+def descargar_etiqueta_envio_prenota_pdf(
+    pre_nota_id: int,
+    bultos: int | None = Query(default=None, ge=1, le=99),
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Genera Hoja Carta PDF 'FRÁGIL' desde una Pre-Nota con Envío Nacional o Delivery (branding INFOT o ALFA)."""
+    from fastapi import Response as FastApiResponse
+    from app.servicios.pdf_etiqueta_envio import (
+        generar_pdf_etiqueta_envio_prenota,
+        normalizar_tipo_entrega,
+    )
+
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(joinedload(PreNotaVenta.sucursal_destino))
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
+        raise HTTPException(status_code=403, detail="No tienes permiso para ver esta Pre-Nota.")
+    if normalizar_tipo_entrega(getattr(pn, "metodo_entrega", None)) == "RETIRO_TIENDA":
+        raise HTTPException(
+            status_code=400,
+            detail="La etiqueta de envío FRÁGIL solo aplica para Pre-Notas con Delivery o Envío Nacional.",
+        )
+
+    pdf_bytes = generar_pdf_etiqueta_envio_prenota(pn, bultos=bultos)
+    return FastApiResponse(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="Etiqueta_Envio_{pn.codigo}.pdf"'},
+    )

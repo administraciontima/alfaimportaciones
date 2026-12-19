@@ -10,7 +10,13 @@ from reportlab.lib.units import inch
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from app.core.brand import MARCA_ALFA, RUTA_ISOTIPO_ALFA, RUTA_LOGO_ALFA
+from app.core.brand import (
+    RUTA_ISOTIPO_ALFA,
+    RUTA_LOGO_ALFA,
+    RUTA_LOGO_INFOT,
+    RUTA_WATERMARK_INFOT,
+    obtener_marca_por_sucursal,
+)
 from app.modelos_finanzas import Venta
 
 
@@ -143,10 +149,21 @@ def _dibujar_triangulo_alerta(pdf: canvas.Canvas, cx: float, cy: float, lado: fl
     pdf.restoreState()
 
 
-def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes:
+def _generar_pdf_etiqueta_envio_core(
+    *,
+    tipo_entrega: str | None,
+    datos: dict[str, str],
+    sucursal_nombre: str,
+    sucursal_telefono: str,
+    etiqueta_doc: str,
+    numero_doc: str,
+    fecha_str: str,
+    bultos: int | None = None,
+) -> bytes:
     """
     Genera una Hoja Carta (8.5" x 11") de Etiqueta de Envío con aviso FRÁGIL
-    con branding Alfa Digital Store (SIN precios, montos de venta ni costos).
+    usando automáticamente el branding de INFOT (Local V30-V31) o ALFA (Local T38),
+    SIN precios, montos de venta ni costos.
     """
     buffer = io.BytesIO()
     pdf = canvas.Canvas(buffer, pagesize=letter)
@@ -154,20 +171,34 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
     margen_x = 0.55 * inch
     ancho_util = ancho - (2 * margen_x)
 
-    tipo_norm = normalizar_tipo_entrega(venta.tipo_entrega)
+    tipo_norm = normalizar_tipo_entrega(tipo_entrega)
     es_nacional = tipo_norm == "ENVIO_NACIONAL"
-    datos = extraer_datos_envio_venta(venta)
 
-    sucursal_nombre = venta.sucursal.nombre if venta.sucursal else "Local T38"
-    fecha_str = venta.fecha.strftime("%d/%m/%Y") if venta.fecha else ""
-
-    azul_alfa = HexColor(MARCA_ALFA["colores"]["primario"])
-    azul_oscuro = HexColor(MARCA_ALFA["colores"]["secundario"])
-    tinta = HexColor(MARCA_ALFA["colores"]["tinta"])
+    marca = obtener_marca_por_sucursal(sucursal_nombre)
+    es_infot = bool(marca.get("es_infot"))
+    color_primario = HexColor(marca["colores"]["primario"])
+    color_secundario = HexColor(marca["colores"]["secundario"])
+    tinta = HexColor(marca["colores"]["tinta"])
+    color_fondo_rem = HexColor(marca["colores"].get("fondo", "#F7F9FC"))
+    color_linea = HexColor(marca["colores"].get("acento", marca["colores"]["primario"])) if es_infot else color_primario
     rojo_fragil = HexColor("#C1121F")
 
-    # Marca de agua centrada Alfa (~6% opacidad)
-    if RUTA_ISOTIPO_ALFA.exists():
+    # Marca de agua centrada según sucursal (INFOT o ALFA)
+    if es_infot and RUTA_WATERMARK_INFOT.exists():
+        pdf.saveState()
+        tam_w = 370
+        tam_h = 146
+        pdf.drawImage(
+            ImageReader(str(RUTA_WATERMARK_INFOT)),
+            (ancho - tam_w) / 2,
+            (alto - tam_h) / 2,
+            width=tam_w,
+            height=tam_h,
+            mask="auto",
+            preserveAspectRatio=True,
+        )
+        pdf.restoreState()
+    elif (not es_infot) and RUTA_ISOTIPO_ALFA.exists():
         pdf.saveState()
         try:
             pdf.setFillAlpha(0.06)
@@ -185,45 +216,45 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
         )
         pdf.restoreState()
 
-    # 1. ENCABEZADO ALFA
-    pdf.setFillColor(azul_alfa)
+    # 1. ENCABEZADO (INFOT o ALFA según sucursal)
+    pdf.setFillColor(color_primario)
     pdf.rect(0, alto - 10, ancho, 10, fill=1, stroke=0)
 
     y_top = alto - 0.50 * inch
-    if RUTA_LOGO_ALFA.exists():
+    logo_path = RUTA_LOGO_INFOT if es_infot else RUTA_LOGO_ALFA
+    if logo_path.exists():
         pdf.drawImage(
-            ImageReader(str(RUTA_LOGO_ALFA)),
+            ImageReader(str(logo_path)),
             margen_x,
             y_top - 0.52 * inch,
-            width=2.10 * inch,
-            height=0.58 * inch,
+            width=2.15 * inch,
+            height=0.60 * inch,
             preserveAspectRatio=True,
             mask="auto",
         )
     else:
-        pdf.setFillColor(azul_oscuro)
+        pdf.setFillColor(color_secundario)
         pdf.setFont("Helvetica-Bold", 18)
-        pdf.drawString(margen_x, y_top - 0.25 * inch, "ALFA DIGITAL STORE")
+        pdf.drawString(margen_x, y_top - 0.25 * inch, marca["nombre_comercial"].upper())
 
     pdf.setFillColor(tinta)
     pdf.setFont("Helvetica-Bold", 10.5)
-    pdf.drawRightString(ancho - margen_x, y_top - 0.08 * inch, MARCA_ALFA["razon_social"])
+    pdf.drawRightString(ancho - margen_x, y_top - 0.08 * inch, marca["razon_social"])
     pdf.setFont("Helvetica", 8.8)
     pdf.setFillColorRGB(0.32, 0.34, 0.38)
-    pdf.drawRightString(
-        ancho - margen_x,
-        y_top - 0.25 * inch,
-        f"RIF: {MARCA_ALFA['rif']}  ·  {sucursal_nombre}",
-    )
-    pdf.setFillColor(azul_alfa)
+    sub_rif = f"RIF: {marca['rif']}  ·  {sucursal_nombre}"
+    if sucursal_telefono:
+        sub_rif += f"  ·  Tel: {sucursal_telefono}"
+    pdf.drawRightString(ancho - margen_x, y_top - 0.25 * inch, sub_rif)
+    pdf.setFillColor(color_primario)
     pdf.setFont("Helvetica-Bold", 12)
-    texto_ref = f"NOTA: {venta.numero_venta}   |   FECHA: {fecha_str}"
+    texto_ref = f"{etiqueta_doc}: {numero_doc}   |   FECHA: {fecha_str}"
     if bultos and bultos > 0:
         texto_ref += f"   |   BULTOS: {bultos}"
     pdf.drawRightString(ancho - margen_x, y_top - 0.48 * inch, texto_ref)
 
     y_sep = y_top - 0.68 * inch
-    pdf.setStrokeColor(azul_alfa)
+    pdf.setStrokeColor(color_linea)
     pdf.setLineWidth(1.6)
     pdf.line(margen_x, y_sep, ancho - margen_x, y_sep)
 
@@ -246,11 +277,11 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
     pdf.drawCentredString(centro_x, banner_y + banner_alto * 0.44, "FRÁGIL")
 
     pdf.setFillColor(tinta)
-    pdf.setFont("Helvetica-Bold", 11.5)
+    pdf.setFont("Helvetica-Bold", 11)
     pdf.drawCentredString(
         centro_x,
         banner_y + 0.24 * inch,
-        "EQUIPO ELECTRÓNICO  ·  MANEJAR CON CUIDADO  ·  NO APILAR  ·  NO MOJAR",
+        "EQUIPO ELECTRÓNICO DELICADO  ·  NO APILAR  ·  NO GOLPEAR  ·  NO MOJAR",
     )
 
     # 3. BLOQUE DESTINATARIO
@@ -266,7 +297,7 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
     y_cur = y_dest_top - 0.38 * inch
     badge_texto = "ENVÍO NACIONAL" if es_nacional else "DELIVERY LOCAL"
     badge_w = 2.35 * inch
-    pdf.setFillColor(azul_alfa)
+    pdf.setFillColor(color_primario)
     pdf.roundRect(margen_x + 0.25 * inch, y_cur - 0.10 * inch, badge_w, 0.38 * inch, 7, fill=1, stroke=0)
     pdf.setFillColorRGB(1, 1, 1)
     pdf.setFont("Helvetica-Bold", 13)
@@ -306,7 +337,7 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
     pdf.setFillColor(tinta)
     pdf.setFont("Helvetica-Bold", 16)
     pdf.drawString(margen_x + 0.28 * inch, y_cur, datos["envio_destinatario_documento"] or "—")
-    pdf.setFillColor(azul_alfa)
+    pdf.setFillColor(color_primario)
     pdf.drawString(col2_x, y_cur, datos["envio_destinatario_telefono"] or "—")
 
     # Dirección / Agencia
@@ -333,7 +364,7 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
     pdf.setFillColor(tinta)
     pdf.setFont("Helvetica-Bold", 13.5)
     pdf.drawString(margen_x + 0.28 * inch, y_cur, (datos["envio_ciudad_estado"] or "—")[:34])
-    pdf.setFillColor(azul_alfa)
+    pdf.setFillColor(color_primario)
     pdf.drawString(col2_x, y_cur, _etiqueta_modalidad_flete(datos["envio_modalidad_pago"]))
 
     if datos["envio_referencia"]:
@@ -364,39 +395,123 @@ def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes
     rem_alto = 1.25 * inch
     rem_y = dest_y - 0.24 * inch - rem_alto
 
-    pdf.setFillColor(HexColor(MARCA_ALFA["colores"]["fondo"]))
+    pdf.setFillColor(color_fondo_rem)
     pdf.setStrokeColorRGB(0.85, 0.87, 0.89)
     pdf.setLineWidth(1.0)
     pdf.roundRect(margen_x, rem_y, ancho_util, rem_alto, 10, fill=1, stroke=1)
 
     y_rem = rem_y + rem_alto - 0.26 * inch
-    pdf.setFillColor(azul_alfa)
+    pdf.setFillColor(color_primario)
     pdf.setFont("Helvetica-Bold", 10)
     pdf.drawString(margen_x + 0.25 * inch, y_rem, "REMITENTE")
 
     pdf.setFillColor(tinta)
     pdf.setFont("Helvetica-Bold", 12)
+    nombre_rem = f"Tienda Infot — {marca['razon_social']}" if es_infot else marca["razon_social"]
     pdf.drawString(
         margen_x + 0.25 * inch,
         y_rem - 0.24 * inch,
-        f"{MARCA_ALFA['razon_social']}  ·  RIF: {MARCA_ALFA['rif']}",
+        f"{nombre_rem}  ·  RIF: {marca['rif']}",
     )
 
-    pdf.setFont("Helvetica", 10.5)
+    pdf.setFont("Helvetica", 10)
     pdf.setFillColorRGB(0.25, 0.27, 0.31)
-    pdf.drawString(
-        margen_x + 0.25 * inch,
-        y_rem - 0.46 * inch,
-        f"Sede emisora: {sucursal_nombre}  ·  {MARCA_ALFA['direccion_principal']}",
-    )
+    dir_rem = f"{marca['direccion_principal']} · Valencia, Edo. Carabobo"
+    if sucursal_telefono:
+        dir_rem += f" · Tel: {sucursal_telefono}"
+    pdf.drawString(margen_x + 0.25 * inch, y_rem - 0.46 * inch, dir_rem[:95])
 
     pdf.setFont("Helvetica-Bold", 9.5)
     pdf.setFillColorRGB(0.32, 0.34, 0.38)
-    etiqueta_doc = f"Documento de referencia: {venta.numero_venta}"
+    pie_doc = f"Fecha despacho: {fecha_str}  ·  Ref: {numero_doc}"
     if bultos and bultos > 0:
-        etiqueta_doc += f"  ·  Total bultos: {bultos}"
-    pdf.drawRightString(ancho - margen_x - 0.25 * inch, y_rem - 0.72 * inch, etiqueta_doc)
+        pie_doc += f"  ·  Bultos: {bultos}"
+    pdf.drawRightString(ancho - margen_x - 0.25 * inch, y_rem - 0.72 * inch, pie_doc)
 
     pdf.showPage()
     pdf.save()
     return buffer.getvalue()
+
+
+def generar_pdf_etiqueta_envio(venta: Venta, bultos: int | None = None) -> bytes:
+    """Genera Hoja Carta de Etiqueta de Envío FRÁGIL para una Venta (branding automático INFOT o ALFA)."""
+    sucursal_nombre = venta.sucursal.nombre if venta.sucursal else "Local T38"
+    sucursal_tel = (getattr(venta.sucursal, "telefono", "") or "").strip() if venta.sucursal else ""
+    fecha_str = venta.fecha.strftime("%d/%m/%Y") if venta.fecha else ""
+    datos = extraer_datos_envio_venta(venta)
+    return _generar_pdf_etiqueta_envio_core(
+        tipo_entrega=venta.tipo_entrega,
+        datos=datos,
+        sucursal_nombre=sucursal_nombre,
+        sucursal_telefono=sucursal_tel,
+        etiqueta_doc="NOTA",
+        numero_doc=venta.numero_venta,
+        fecha_str=fecha_str,
+        bultos=bultos,
+    )
+
+
+def generar_pdf_etiqueta_envio_prenota(pn: Any, bultos: int | None = None) -> bytes:
+    """Genera Hoja Carta de Etiqueta de Envío FRÁGIL desde una Pre-Nota (branding automático INFOT o ALFA)."""
+    sucursal_nombre = pn.sucursal_destino.nombre if getattr(pn, "sucursal_destino", None) else "Local T38"
+    sucursal_tel = (
+        (getattr(pn.sucursal_destino, "telefono", "") or "").strip()
+        if getattr(pn, "sucursal_destino", None)
+        else ""
+    )
+    fecha_str = pn.created_at.strftime("%d/%m/%Y") if getattr(pn, "created_at", None) else ""
+    d: dict[str, Any] = {}
+    raw = getattr(pn, "datos_entrega_json", "") or ""
+    if isinstance(raw, dict):
+        d = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                d = obj
+        except Exception:
+            d = {}
+
+    tipo_norm = normalizar_tipo_entrega(getattr(pn, "metodo_entrega", None))
+    nombre = str(d.get("destinatario") or d.get("nombre_recibe") or getattr(pn, "cliente_nombre", "") or "").strip()
+    documento = str(d.get("cedula") or getattr(pn, "cliente_cedula", "") or "").strip()
+    telefono = str(d.get("telefono") or getattr(pn, "cliente_telefono", "") or "").strip()
+
+    if tipo_norm == "ENVIO_NACIONAL":
+        agencia = str(d.get("empresa_envio") or "").strip()
+        ciudad_estado = str(d.get("estado_ciudad") or "").strip()
+        oficina = str(d.get("agencia_oficina") or "").strip()
+        dir_oficina = str(d.get("direccion_oficina") or "").strip()
+        direccion = " — ".join(p for p in (oficina, dir_oficina) if p)
+        modalidad = _normalizar_modalidad_flete(str(d.get("modalidad") or ""))
+        referencia = ""
+        notas = str(d.get("notas") or "").strip()
+    else:
+        agencia = "DELIVERY LOCAL"
+        ciudad_estado = str(d.get("zona_municipio") or "").strip()
+        direccion = str(d.get("direccion") or "").strip()
+        referencia = str(d.get("punto_referencia") or "").strip()
+        notas = str(d.get("horario_instrucciones") or "").strip()
+        modalidad = _normalizar_modalidad_flete(str(d.get("modalidad") or ""))
+
+    datos = {
+        "envio_destinatario_nombre": nombre,
+        "envio_destinatario_documento": documento,
+        "envio_destinatario_telefono": telefono,
+        "envio_agencia_courier": agencia,
+        "envio_ciudad_estado": ciudad_estado,
+        "envio_direccion_o_agencia": direccion,
+        "envio_referencia": referencia,
+        "envio_modalidad_pago": modalidad,
+        "envio_notas": notas,
+    }
+    return _generar_pdf_etiqueta_envio_core(
+        tipo_entrega=getattr(pn, "metodo_entrega", None),
+        datos=datos,
+        sucursal_nombre=sucursal_nombre,
+        sucursal_telefono=sucursal_tel,
+        etiqueta_doc="PRE-NOTA",
+        numero_doc=pn.codigo,
+        fecha_str=fecha_str,
+        bultos=bultos,
+    )
