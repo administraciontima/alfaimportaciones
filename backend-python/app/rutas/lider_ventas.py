@@ -32,6 +32,7 @@ from app.modelos import CatalogoArticulo, EstadoSucursal, RolUsuario, Sucursal, 
 from app.modelos_finanzas import (
     DemandaSinStock,
     EstadoVenta,
+    NotaCredito,
     Pago,
     Venta,
     VentaDetalle,
@@ -1235,4 +1236,506 @@ def descargar_reporte_demanda_pdf(
         content=buf.getvalue(),
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="reporte_demanda_sin_stock.pdf"'},
+    )
+
+
+# ==============================================================================
+# 5. TABLA DE RÉCORDS DE EQUIPOS POR ASESOR (CONTEO EXCLUSIVO DE EQUIPOS)
+# ==============================================================================
+
+ESTADOS_VENTA_EXCLUIDOS_RECORD = {
+    EstadoVenta.ANULADA.value,
+    EstadoVenta.DEVUELTA.value,
+    "CANCELADA",
+    "REEMBOLSADA",
+}
+
+CATEGORIAS_NO_EQUIPO = {
+    "COMPONENTE",
+    "ACCESORIO",
+    "CARGADOR",
+    "RAM",
+    "DISCO",
+    "BATERIA",
+    "PANTALLA",
+    "TECLADO",
+    "FLEX",
+    "MOUSE",
+    "BOLSO",
+    "CAJA",
+    "ADAPTADOR",
+    "SERVICIO",
+    "REPUESTO",
+}
+
+ROLES_RECORDS_COMPLETO: tuple[str, ...] = (
+    RolUsuario.DIRECCION.value,
+    RolUsuario.ADMINISTRACION.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.LIDER.value,
+    RolUsuario.DIRECTOR.value,
+)
+
+ROLES_RECORDS_ACCESO: tuple[str, ...] = (
+    *ROLES_RECORDS_COMPLETO,
+    RolUsuario.ASESORA.value,
+    RolUsuario.ENCARGADO_TIENDA.value,
+)
+
+
+def _es_detalle_equipo_principal(det: VentaDetalle) -> bool:
+    """Retorna True únicamente si el ítem corresponde a un equipo físico serializado (excluye componentes/accesorios/ST)."""
+    if det.equipo_id is None:
+        return False
+    eq = det.equipo
+    if eq is not None:
+        cat = (getattr(eq, "categoria", None) or "").strip().upper()
+        if cat in CATEGORIAS_NO_EQUIPO:
+            return False
+    return True
+
+
+def _es_canal_lead(origen_venta: str | None) -> bool:
+    orig = (origen_venta or "").strip().upper()
+    return orig in {"LEAD", "ONLINE", "WHATSAPP", "INSTAGRAM", "REDES"}
+
+
+def _construir_records_equipos_asesores(
+    bd: Session,
+    *,
+    fecha_desde: date | None = None,
+    fecha_hasta: date | None = None,
+    sucursal_id: int | None = None,
+    canal: str = "TODOS",
+    incluir_inactivos: bool = False,
+    solo_asesor_id: int | None = None,
+) -> dict[str, Any]:
+    hoy = obtener_fecha_hoy()
+    f_desde = fecha_desde or hoy.replace(day=1)
+    f_hasta = fecha_hasta or hoy
+    if f_desde > f_hasta:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="fecha_desde no puede ser mayor que fecha_hasta.",
+        )
+
+    canal_norm = (canal or "TODOS").strip().upper()
+    if canal_norm not in {"TODOS", "LEAD", "PASILLO"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El filtro canal debe ser TODOS, LEAD o PASILLO.",
+        )
+
+    # Cargar notas de crédito de equipos devueltos para descontar devoluciones parciales
+    ncs_equipos: set[tuple[int, int]] = set()
+    for nc in (
+        bd.query(NotaCredito.venta_original_id, NotaCredito.equipo_id)
+        .filter(NotaCredito.equipo_id.isnot(None))
+        .all()
+    ):
+        if nc[0] is not None and nc[1] is not None:
+            ncs_equipos.add((int(nc[0]), int(nc[1])))
+
+    # Consultar ventas del período (incluyendo anuladas/devueltas para contar devoluciones_equipos)
+    q_ventas = (
+        bd.query(Venta)
+        .options(
+            joinedload(Venta.asesor).joinedload(Usuario.sucursal),
+            joinedload(Venta.sucursal),
+            joinedload(Venta.cliente),
+            joinedload(Venta.detalles).joinedload(VentaDetalle.equipo),
+            joinedload(Venta.detalles).joinedload(VentaDetalle.articulo),
+        )
+        .filter(Venta.fecha >= f_desde, Venta.fecha <= f_hasta)
+    )
+    if sucursal_id is not None:
+        q_ventas = q_ventas.filter(Venta.sucursal_id == sucursal_id)
+    if solo_asesor_id is not None:
+        q_ventas = q_ventas.filter(Venta.asesor_id == solo_asesor_id)
+
+    ventas = q_ventas.order_by(Venta.fecha.desc(), Venta.id.desc()).all()
+
+    # Mapa inicial de asesores comerciales para incluir también a quienes tienen 0 equipos en el período
+    roles_comerciales = {
+        RolUsuario.ASESORA.value,
+        RolUsuario.ENCARGADO_TIENDA.value,
+        RolUsuario.LIDER.value,
+        RolUsuario.LIDER_VENTAS.value,
+    }
+    q_usuarios = bd.query(Usuario).options(joinedload(Usuario.sucursal))
+    if solo_asesor_id is not None:
+        q_usuarios = q_usuarios.filter(Usuario.id == solo_asesor_id)
+    else:
+        q_usuarios = q_usuarios.filter(Usuario.rol.in_(list(roles_comerciales)))
+        if not incluir_inactivos:
+            q_usuarios = q_usuarios.filter(Usuario.activo.is_(True))
+        if sucursal_id is not None:
+            q_usuarios = q_usuarios.filter(Usuario.sucursal_id == sucursal_id)
+
+    asesores_map: dict[int, dict[str, Any]] = {}
+
+    def _asegurar_asesor(u: Usuario) -> dict[str, Any]:
+        if u.id not in asesores_map:
+            asesores_map[u.id] = {
+                "asesor_id": u.id,
+                "asesor_nombre": u.nombre,
+                "rol": u.rol,
+                "activo": bool(u.activo),
+                "sucursal_id": u.sucursal_id,
+                "sucursal": u.sucursal.nombre if u.sucursal else "Sin sede",
+                "equipos_vendidos": 0,
+                "equipos_lead": 0,
+                "equipos_pasillo": 0,
+                "monto_equipos_usd": Decimal("0.00"),
+                "componentes_accesorios_vendidos": 0,
+                "devoluciones_equipos": 0,
+                "equipos_detalle": [],
+            }
+        return asesores_map[u.id]
+
+    for u in q_usuarios.all():
+        _asegurar_asesor(u)
+
+    sucursales_totales: dict[int, dict[str, Any]] = {}
+    for s in bd.query(Sucursal).filter(Sucursal.estado == EstadoSucursal.ACTIVA.value).order_by(Sucursal.id.asc()).all():
+        if sucursal_id is not None and s.id != sucursal_id:
+            continue
+        sucursales_totales[s.id] = {
+            "sucursal_id": s.id,
+            "sucursal_nombre": s.nombre,
+            "equipos_vendidos": 0,
+            "equipos_lead": 0,
+            "equipos_pasillo": 0,
+            "monto_equipos_usd": Decimal("0.00"),
+        }
+
+    total_equipos = 0
+    total_lead = 0
+    total_pasillo = 0
+    total_monto_equipos = Decimal("0.00")
+    total_componentes = 0
+    total_devoluciones = 0
+
+    for v in ventas:
+        if v.asesor_id is None or v.asesor is None:
+            continue
+        if not incluir_inactivos and not v.asesor.activo and solo_asesor_id is None:
+            continue
+
+        es_lead = _es_canal_lead(v.origen_venta)
+        if canal_norm == "LEAD" and not es_lead:
+            continue
+        if canal_norm == "PASILLO" and es_lead:
+            continue
+
+        bucket = _asegurar_asesor(v.asesor)
+        estado_u = (v.estado or "").strip().upper()
+        venta_excluida = estado_u in ESTADOS_VENTA_EXCLUIDOS_RECORD
+
+        suc_id_v = v.sucursal_id
+        suc_nom_v = v.sucursal.nombre if v.sucursal else "Sin sede"
+        if suc_id_v is not None and suc_id_v not in sucursales_totales:
+            sucursales_totales[suc_id_v] = {
+                "sucursal_id": suc_id_v,
+                "sucursal_nombre": suc_nom_v,
+                "equipos_vendidos": 0,
+                "equipos_lead": 0,
+                "equipos_pasillo": 0,
+                "monto_equipos_usd": Decimal("0.00"),
+            }
+
+        for det in v.detalles:
+            cant = max(1, int(det.cantidad or 1))
+            if _es_detalle_equipo_principal(det):
+                devuelto_parcial = (
+                    det.equipo_id is not None and (v.id, int(det.equipo_id)) in ncs_equipos
+                )
+                if venta_excluida or devuelto_parcial:
+                    bucket["devoluciones_equipos"] += cant
+                    total_devoluciones += cant
+                    continue
+
+                precio_unit = Decimal(str(det.precio_promo_usd or 0))
+                monto_linea = (precio_unit * Decimal(cant)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+                bucket["equipos_vendidos"] += cant
+                if es_lead:
+                    bucket["equipos_lead"] += cant
+                    total_lead += cant
+                else:
+                    bucket["equipos_pasillo"] += cant
+                    total_pasillo += cant
+                bucket["monto_equipos_usd"] += monto_linea
+
+                total_equipos += cant
+                total_monto_equipos += monto_linea
+
+                if suc_id_v is not None and suc_id_v in sucursales_totales:
+                    sb = sucursales_totales[suc_id_v]
+                    sb["equipos_vendidos"] += cant
+                    if es_lead:
+                        sb["equipos_lead"] += cant
+                    else:
+                        sb["equipos_pasillo"] += cant
+                    sb["monto_equipos_usd"] += monto_linea
+
+                eq = det.equipo
+                bucket["equipos_detalle"].append(
+                    {
+                        "venta_id": v.id,
+                        "numero_venta": v.numero_venta,
+                        "fecha": v.fecha.isoformat(),
+                        "sucursal": suc_nom_v,
+                        "origen_venta": "LEAD" if es_lead else "PASILLO",
+                        "serial": eq.serial if eq else "",
+                        "marca": (eq.marca or "") if eq else "",
+                        "modelo": (eq.modelo or det.descripcion or "") if eq else (det.descripcion or ""),
+                        "configuracion": (eq.configuracion or "") if eq else "",
+                        "precio_usd": float(monto_linea),
+                        "cliente": v.cliente.nombre if v.cliente else "Cliente contado",
+                    }
+                )
+            else:
+                # Componentes, accesorios y servicios NO suman al conteo de equipos
+                if not venta_excluida:
+                    bucket["componentes_accesorios_vendidos"] += cant
+                    total_componentes += cant
+
+    ranking_raw = sorted(
+        asesores_map.values(),
+        key=lambda item: (
+            -int(item["equipos_vendidos"]),
+            -float(item["monto_equipos_usd"]),
+            str(item["asesor_nombre"]).lower(),
+        ),
+    )
+
+    asesores_salida: list[dict[str, Any]] = []
+    for idx, item in enumerate(ranking_raw, start=1):
+        asesores_salida.append(
+            {
+                "posicion": idx,
+                "asesor_id": item["asesor_id"],
+                "asesor_nombre": item["asesor_nombre"],
+                "rol": item["rol"],
+                "activo": item["activo"],
+                "sucursal_id": item["sucursal_id"],
+                "sucursal": item["sucursal"],
+                "equipos_vendidos": int(item["equipos_vendidos"]),
+                "equipos_lead": int(item["equipos_lead"]),
+                "equipos_pasillo": int(item["equipos_pasillo"]),
+                "monto_equipos_usd": float(
+                    Decimal(str(item["monto_equipos_usd"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                ),
+                "componentes_accesorios_vendidos": int(item["componentes_accesorios_vendidos"]),
+                "devoluciones_equipos": int(item["devoluciones_equipos"]),
+                "equipos_detalle": item["equipos_detalle"],
+            }
+        )
+
+    top_asesor = None
+    if asesores_salida and asesores_salida[0]["equipos_vendidos"] > 0:
+        top = asesores_salida[0]
+        top_asesor = {
+            "asesor_id": top["asesor_id"],
+            "asesor_nombre": top["asesor_nombre"],
+            "equipos_vendidos": top["equipos_vendidos"],
+            "equipos_lead": top["equipos_lead"],
+            "equipos_pasillo": top["equipos_pasillo"],
+            "sucursal": top["sucursal"],
+        }
+
+    por_sucursal = [
+        {
+            "sucursal_id": s["sucursal_id"],
+            "sucursal_nombre": s["sucursal_nombre"],
+            "equipos_vendidos": int(s["equipos_vendidos"]),
+            "equipos_lead": int(s["equipos_lead"]),
+            "equipos_pasillo": int(s["equipos_pasillo"]),
+            "monto_equipos_usd": float(
+                Decimal(str(s["monto_equipos_usd"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            ),
+        }
+        for s in sucursales_totales.values()
+    ]
+
+    return {
+        "fecha_desde": f_desde.isoformat(),
+        "fecha_hasta": f_hasta.isoformat(),
+        "sucursal_id": sucursal_id,
+        "canal": canal_norm,
+        "regla_conteo": "Conteo exclusivo de equipos (excluye RAM, discos, cargadores, componentes y accesorios)",
+        "solo_vista_personal": solo_asesor_id is not None,
+        "resumen_global": {
+            "total_equipos_vendidos": int(total_equipos),
+            "total_equipos_lead": int(total_lead),
+            "total_equipos_pasillo": int(total_pasillo),
+            "total_monto_equipos_usd": float(total_monto_equipos.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+            "total_componentes_accesorios": int(total_componentes),
+            "total_devoluciones_equipos": int(total_devoluciones),
+            "por_sucursal": por_sucursal,
+            "top_asesor": top_asesor,
+        },
+        "asesores": asesores_salida,
+    }
+
+
+@enrutador.get("/records-asesores")
+def obtener_records_equipos_asesores(
+    fecha_desde: date | None = Query(default=None),
+    fecha_hasta: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    canal: str = Query(default="TODOS"),
+    incluir_inactivos: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_RECORDS_COMPLETO)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Tabla de Récords del Líder de Ventas: conteo exclusivo de equipos principales (laptops/equipos con serial)
+    por asesor, excluyendo estrictamente componentes, accesorios, upgrades y servicio técnico.
+    """
+    solo_asesor_id = (
+        usuario_actual.id
+        if usuario_actual.rol not in ROLES_RECORDS_COMPLETO
+        else None
+    )
+    return _construir_records_equipos_asesores(
+        bd,
+        fecha_desde=fecha_desde,
+        fecha_hasta=fecha_hasta,
+        sucursal_id=sucursal_id,
+        canal=canal,
+        incluir_inactivos=incluir_inactivos,
+        solo_asesor_id=solo_asesor_id,
+    )
+
+
+@enrutador.get("/records-asesores/excel")
+def exportar_records_equipos_asesores_excel(
+    fecha_desde: date | None = Query(default=None),
+    fecha_hasta: date | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    canal: str = Query(default="TODOS"),
+    incluir_inactivos: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_RECORDS_COMPLETO)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    """Exporta a Excel el ranking de récords exclusivos de equipos por asesor + hoja de auditoría por serial."""
+    solo_asesor_id = (
+        usuario_actual.id
+        if usuario_actual.rol not in ROLES_RECORDS_COMPLETO
+        else None
+    )
+    data = _construir_records_equipos_asesores(
+        bd,
+        fecha_desde=fecha_desde,
+        fecha_hasta=fecha_hasta,
+        sucursal_id=sucursal_id,
+        canal=canal,
+        incluir_inactivos=incluir_inactivos,
+        solo_asesor_id=solo_asesor_id,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Records_Equipos"
+
+    fill_hdr = PatternFill(start_color="003566", end_color="003566", fill_type="solid")
+    font_hdr = Font(color="FFFFFF", bold=True)
+
+    ws.append(["TABLA DE RÉCORDS — CONTEO EXCLUSIVO DE EQUIPOS POR ASESOR"])
+    ws.append([f"Período: {data['fecha_desde']} al {data['fecha_hasta']} | Canal: {data['canal']}"])
+    ws.append([data["regla_conteo"]])
+    ws.append([])
+
+    headers = [
+        "#",
+        "Asesor",
+        "Rol",
+        "Sucursal",
+        "Equipos Vendidos",
+        "Equipos Lead",
+        "Equipos Pasillo",
+        "Monto Equipos (USD)",
+        "Componentes/Accesorios (Aparte)",
+        "Devoluciones/Anuladas",
+    ]
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=5, column=col_idx)
+        cell.fill = fill_hdr
+        cell.font = font_hdr
+        cell.alignment = Alignment(horizontal="center")
+
+    for row in data["asesores"]:
+        ws.append(
+            [
+                row["posicion"],
+                row["asesor_nombre"],
+                row["rol"],
+                row["sucursal"],
+                row["equipos_vendidos"],
+                row["equipos_lead"],
+                row["equipos_pasillo"],
+                row["monto_equipos_usd"],
+                row["componentes_accesorios_vendidos"],
+                row["devoluciones_equipos"],
+            ]
+        )
+
+    rg = data["resumen_global"]
+    ws.append(
+        [
+            "",
+            "TOTAL GLOBAL",
+            "",
+            "",
+            rg["total_equipos_vendidos"],
+            rg["total_equipos_lead"],
+            rg["total_equipos_pasillo"],
+            rg["total_monto_equipos_usd"],
+            rg["total_componentes_accesorios"],
+            rg["total_devoluciones_equipos"],
+        ]
+    )
+
+    # Hoja 2: Detalle por serial para auditoría
+    ws_det = wb.create_sheet("Detalle_Seriales")
+    det_headers = ["Asesor", "Nota", "Fecha", "Sucursal", "Canal", "Serial", "Marca", "Modelo", "Configuración", "Cliente", "Precio USD"]
+    ws_det.append(det_headers)
+    for col_idx in range(1, len(det_headers) + 1):
+        cell = ws_det.cell(row=1, column=col_idx)
+        cell.fill = fill_hdr
+        cell.font = font_hdr
+
+    for row in data["asesores"]:
+        for eq in row["equipos_detalle"]:
+            ws_det.append(
+                [
+                    row["asesor_nombre"],
+                    eq["numero_venta"],
+                    eq["fecha"],
+                    eq["sucursal"],
+                    eq["origen_venta"],
+                    eq["serial"],
+                    eq["marca"],
+                    eq["modelo"],
+                    eq["configuracion"],
+                    eq["cliente"],
+                    eq["precio_usd"],
+                ]
+            )
+
+    for sheet in (ws, ws_det):
+        for col in sheet.columns:
+            max_len = max((len(str(c.value or "")) for c in col), default=10)
+            sheet.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 42)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    nombre_arch = f"records_equipos_asesores_{data['fecha_desde']}_{data['fecha_hasta']}.xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nombre_arch}"'},
     )

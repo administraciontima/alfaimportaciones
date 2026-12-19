@@ -290,6 +290,12 @@ export default function DisenoDashboard({
           visible: tieneMod("panel_lider", esAdmin || esDirector || esLiderVentas),
         },
         {
+          href: "/dashboard/ventas/records",
+          etiqueta: "Tabla de Récords (Equipos)",
+          icono: <Award className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("panel_lider", esAdmin || esDirector || esLiderVentas),
+        },
+        {
           href: "/dashboard/lider/cierre-diario",
           etiqueta: "Cierre Diario Comercial",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,

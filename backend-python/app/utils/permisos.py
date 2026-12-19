@@ -479,6 +479,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/devoluciones-garantias", "garantias"),
     ("/api/garantias", ("garantias", "taller_servicio")),
     ("/api/devoluciones", "garantias"),
+    ("/api/ventas/records-asesores", ("panel_lider", "ventas_en_vivo")),
     ("/api/ventas/lider/cierre-diario", "cierre_diario_comercial"),
     ("/api/lider/cierre-diario", "cierre_diario_comercial"),
     ("/api/ventas/lider", "panel_lider"),

@@ -162,6 +162,7 @@ export function puedeEditarModulo(
 const RUTAS_A_PERMISO: ReadonlyArray<{ prefijo: string; clave: string }> = [
   // Operaciones y Comercial (prefijos más específicos primero)
   { prefijo: "/dashboard/ventas/nueva", clave: "ventas_pos" },
+  { prefijo: "/dashboard/ventas/records", clave: "panel_lider" },
   { prefijo: "/dashboard/ventas/devoluciones", clave: "garantias" },
   { prefijo: "/dashboard/devoluciones", clave: "garantias" },
   { prefijo: "/dashboard/ventas-en-vivo", clave: "ventas_en_vivo" },
