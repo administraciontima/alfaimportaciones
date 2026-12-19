@@ -194,7 +194,7 @@ export default function PaginaControlInternoAlmacen() {
   const [creandoReq, setCreandoReq] = useState(false);
 
   // Formulario Reportar Dañado
-  const [danOrigen, setDanOrigen] = useState<"ESTANTE" | "MESA">("MESA");
+  const [danOrigen, setDanOrigen] = useState<"ESTANTE" | "MESA" | "GARANTIA">("MESA");
   const [danSerial, setDanSerial] = useState("");
   const [danSku, setDanSku] = useState("");
   const [danCant, setDanCant] = useState("1");
@@ -341,7 +341,10 @@ export default function PaginaControlInternoAlmacen() {
         method: "POST",
         body: JSON.stringify({
           origen: danOrigen,
-          serial: danOrigen === "MESA" ? danSerial.trim().toUpperCase() : null,
+          serial:
+            danOrigen === "MESA" || (danOrigen === "GARANTIA" && danSerial.trim())
+              ? danSerial.trim().toUpperCase()
+              : null,
           sku_componente: danSku.trim().toUpperCase(),
           cantidad: Math.max(1, Number(danCant) || 1),
           motivo: danMotivo.trim(),
@@ -699,11 +702,14 @@ export default function PaginaControlInternoAlmacen() {
               <div className="grid grid-cols-2 gap-2">
                 <select
                   value={danOrigen}
-                  onChange={(e) => setDanOrigen(e.target.value as "ESTANTE" | "MESA")}
+                  onChange={(e) =>
+                    setDanOrigen(e.target.value as "ESTANTE" | "MESA" | "GARANTIA")
+                  }
                   className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
                 >
                   <option value="MESA">En Mesa (casado a Serial · 1.1.04 → 1.1.05.02)</option>
                   <option value="ESTANTE">En Estante (Stock Sano · 1.1.05.01 → 1.1.05.02)</option>
+                  <option value="GARANTIA">Devolución por Garantía (Cliente · $0.00 sin descontar stock)</option>
                 </select>
                 <input
                   list="lista-skus-sanos"
@@ -715,13 +721,17 @@ export default function PaginaControlInternoAlmacen() {
                 />
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {danOrigen === "MESA" && (
+                {(danOrigen === "MESA" || danOrigen === "GARANTIA") && (
                   <input
                     list="lista-seriales-prep"
-                    required
+                    required={danOrigen === "MESA"}
                     value={danSerial}
                     onChange={(e) => setDanSerial(e.target.value)}
-                    placeholder="Serial equipo"
+                    placeholder={
+                      danOrigen === "GARANTIA"
+                        ? "Serial equipo / Nota garantía (opcional)"
+                        : "Serial equipo"
+                    }
                     className="col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
                   />
                 )}

@@ -716,9 +716,18 @@ def reportar_componente_danado(
     elif req_item is not None:
         eq = bd.query(Equipo).filter(Equipo.id == req_item.equipo_id).first()
 
-    es_mesa = eq is not None or datos.origen.strip().upper() == "MESA"
+    origen_up = (datos.origen or "ESTANTE").strip().upper()
+    es_garantia = origen_up == "GARANTIA"
+    es_mesa = (not es_garantia) and (eq is not None or origen_up == "MESA")
 
-    if es_mesa:
+    if es_garantia:
+        # Pieza devuelta por garantía de cliente: ya fue vendida antes ($0.00 en inventario, NO descuenta stock sano)
+        costo_unit = Decimal("0.00")
+        costo_total = Decimal("0.00")
+        cuenta_haber = None
+        origen_reg = OrigenComponenteDanado.GARANTIA.value
+        descontado_flag = False
+    elif es_mesa:
         if eq is None:
             raise HTTPException(status_code=422, detail="Para reportar un daño en mesa debes indicar el serial o equipo_id.")
         if req_item is not None and Decimal(str(req_item.costo_unitario_usd or 0)) > 0:
@@ -764,6 +773,7 @@ def reportar_componente_danado(
 
         cuenta_haber = "1.1.04"
         origen_reg = OrigenComponenteDanado.TALLER_PREPARACION.value
+        descontado_flag = True
     else:
         # Detectado en estante -> descontar de COMPONENTES sanos (1.1.05.01) sin afectar el promedio de lo que queda
         _st, costo_total = descontar_componente_ponderado(
@@ -778,7 +788,9 @@ def reportar_componente_danado(
         costo_unit = _q2(costo_total / Decimal(datos.cantidad))
         cuenta_haber = "1.1.05.01"
         origen_reg = OrigenComponenteDanado.STOCK_DANADO.value
+        descontado_flag = True
 
+    serial_txt = eq.serial if eq else ((datos.serial or "").strip().upper())
     danado = ComponenteDanado(
         codigo=codigo,
         articulo_id=art.id if art else None,
@@ -790,9 +802,9 @@ def reportar_componente_danado(
         estado=EstadoComponenteDanado.PENDIENTE_REVISION.value,
         motivo_falla=datos.motivo.strip(),
         equipo_id=eq.id if eq else None,
-        serial_equipo=eq.serial if eq else "",
+        serial_equipo=serial_txt,
         documento_ref=codigo,
-        descontado_stock=True,
+        descontado_stock=descontado_flag,
         costo_unitario_usd=costo_unit,
         costo_total_usd=costo_total,
         registrado_por_id=usuario_actual.id,
@@ -801,7 +813,7 @@ def reportar_componente_danado(
     bd.add(danado)
     bd.flush()
 
-    if costo_total > Decimal("0.00"):
+    if costo_total > Decimal("0.00") and cuenta_haber:
         crear_asiento_contable(
             bd=bd,
             usuario=usuario_actual,
