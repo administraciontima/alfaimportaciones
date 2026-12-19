@@ -200,6 +200,19 @@ def serializar_prenota(
                 datos_ent_val = parsed_ent
         except Exception:
             datos_ent_val = None
+    historial_items = list(getattr(pn, "historial", None) or [])
+    reasigs = [h for h in historial_items if getattr(h, "evento", None) == "REASIGNACION_TIENDA"]
+    ultima_reasig = None
+    if reasigs:
+        ult = sorted(reasigs, key=lambda x: x.id or 0)[-1]
+        ultima_reasig = {
+            "desde": ult.valor_anterior or "",
+            "hacia": ult.valor_nuevo or "",
+            "motivo": ult.motivo or "",
+            "usuario_nombre": ult.usuario.nombre if ult.usuario else "",
+            "timestamp": ult.timestamp.isoformat() if ult.timestamp else None,
+        }
+
     data: dict[str, Any] = {
         "id": pn.id,
         "codigo": pn.codigo,
@@ -207,6 +220,8 @@ def serializar_prenota(
         "asesor_online_nombre": pn.asesor_online.nombre if pn.asesor_online else "",
         "sucursal_destino_id": pn.sucursal_destino_id,
         "sucursal_destino_nombre": pn.sucursal_destino.nombre if pn.sucursal_destino else "",
+        "fue_reasignada": bool(reasigs),
+        "ultima_reasignacion": ultima_reasig,
         "origen_venta": (getattr(pn, "origen_venta", None) or "LEAD").strip().upper(),
         "cliente_nombre": pn.cliente_nombre,
         "cliente_cedula": pn.cliente_cedula,

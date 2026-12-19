@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Clock, Eye, FileText, Search, X } from "lucide-react";
-import { solicitarApi } from "@/servicios/api";
+import React, { useCallback, useEffect, useState } from "react";
+import { Clock, Eye, FileText, Repeat2, Search, X } from "lucide-react";
+import { ErrorApi, solicitarApi } from "@/servicios/api";
+import type { Sucursal } from "@/tipos/dominio";
 
 export interface PagoEstimadoPreNota {
   instrumento_id: number | null;
@@ -18,6 +19,12 @@ export interface PreNotaPosItem {
   asesor_online_nombre: string;
   sucursal_destino_id: number;
   sucursal_destino_nombre: string;
+  fue_reasignada?: boolean;
+  ultima_reasignacion?: {
+    desde: string;
+    hacia: string;
+    motivo: string;
+  } | null;
   origen_venta?: "LEAD" | "PASILLO";
   cliente_nombre: string;
   cliente_cedula: string;
@@ -54,18 +61,66 @@ export default function ModalCargarPreNotaPos({
 }) {
   const [buscar, setBuscar] = useState("");
   const [items, setItems] = useState<PreNotaPosItem[]>([]);
+  const [sucursales, setSucursales] = useState<Sucursal[]>([]);
   const [cargando, setCargando] = useState(false);
   const [fotoVer, setFotoVer] = useState<string | null>(null);
+  const [pnReasig, setPnReasig] = useState<PreNotaPosItem | null>(null);
+  const [nuevaSucId, setNuevaSucId] = useState("");
+  const [motivoReasig, setMotivoReasig] = useState<
+    "SIN_STOCK_EN_TIENDA" | "EQUIPO_MALAS_CONDICIONES" | "SOLICITUD_CLIENTE" | "OTRO"
+  >("SIN_STOCK_EN_TIENDA");
+  const [obsReasig, setObsReasig] = useState("");
+  const [errReasig, setErrReasig] = useState<string | null>(null);
+  const [guardandoReasig, setGuardandoReasig] = useState(false);
 
-  useEffect(() => {
+  const cargar = useCallback(() => {
     if (!abierto) return;
     setCargando(true);
     const qs = buscar.trim() ? `?buscar=${encodeURIComponent(buscar.trim())}` : "";
-    solicitarApi<{ items: PreNotaPosItem[] }>(`/api/pre-notas/activas-pos${qs}`)
-      .then((res) => setItems(res.items || []))
-      .catch(() => setItems([]))
+    Promise.all([
+      solicitarApi<{ items: PreNotaPosItem[] }>(`/api/pre-notas/activas-pos${qs}`).catch(() => ({
+        items: [],
+      })),
+      sucursales.length > 0
+        ? Promise.resolve(sucursales)
+        : solicitarApi<Sucursal[]>("/api/sucursales").catch(() => []),
+    ])
+      .then(([res, sucs]) => {
+        setItems(res.items || []);
+        if (sucursales.length === 0 && Array.isArray(sucs)) {
+          setSucursales(sucs.filter((s) => s.estado === "ACTIVA"));
+        }
+      })
       .finally(() => setCargando(false));
-  }, [abierto, buscar]);
+  }, [abierto, buscar, sucursales]);
+
+  useEffect(() => {
+    cargar();
+  }, [cargar]);
+
+  const confirmarReasignacionPos = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pnReasig || !nuevaSucId) return;
+    setErrReasig(null);
+    setGuardandoReasig(true);
+    try {
+      await solicitarApi(`/api/pre-notas/${pnReasig.id}/reasignar-tienda`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          nueva_sucursal_id: Number(nuevaSucId),
+          motivo_reasignacion: motivoReasig,
+          observacion: obsReasig.trim(),
+        }),
+      });
+      setPnReasig(null);
+      setObsReasig("");
+      cargar();
+    } catch (err) {
+      setErrReasig(err instanceof ErrorApi ? err.message : "No se pudo reasignar.");
+    } finally {
+      setGuardandoReasig(false);
+    }
+  };
 
   if (!abierto) return null;
 
@@ -112,6 +167,11 @@ export default function ModalCargarPreNotaPos({
                 <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-black text-[#003566]">{pn.codigo}</span>
+                    {pn.fue_reasignada && (
+                      <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 text-[10px] font-black">
+                        REASIGNADA
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" /> {fmtRestante(pn.segundos_restantes)}
                     </span>
@@ -180,6 +240,21 @@ export default function ModalCargarPreNotaPos({
                   <button
                     type="button"
                     onClick={() => {
+                      setPnReasig(pn);
+                      const otra = sucursales.find((s) => s.id !== pn.sucursal_destino_id);
+                      setNuevaSucId(otra ? String(otra.id) : "");
+                      setMotivoReasig("SIN_STOCK_EN_TIENDA");
+                      setObsReasig("");
+                      setErrReasig(null);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-purple-300 bg-purple-50 hover:bg-purple-600 hover:text-white text-purple-800 font-bold inline-flex items-center gap-1 cursor-pointer"
+                    title="Reasignar Tienda"
+                  >
+                    <Repeat2 className="w-3.5 h-3.5" /> Reasignar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       onSeleccionar(pn);
                       onClose();
                     }}
@@ -192,6 +267,91 @@ export default function ModalCargarPreNotaPos({
             ))
           )}
         </div>
+
+        {pnReasig && (
+          <div
+            className="fixed inset-0 z-60 bg-black/60 flex items-center justify-center p-4"
+            onClick={() => setPnReasig(null)}
+          >
+            <div
+              className="bg-white rounded-2xl p-5 max-w-md w-full space-y-3 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b pb-2">
+                <h4 className="text-sm font-black text-purple-950 flex items-center gap-1.5">
+                  <Repeat2 className="w-4 h-4 text-purple-700" />
+                  Reasignar Tienda — {pnReasig.codigo}
+                </h4>
+                <button type="button" onClick={() => setPnReasig(null)} className="text-slate-400">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {errReasig && <p className="text-xs text-red-600 font-bold">{errReasig}</p>}
+              <form onSubmit={confirmarReasignacionPos} className="space-y-3 text-xs">
+                <p className="text-slate-600">
+                  Tienda actual: <b>{pnReasig.sucursal_destino_nombre}</b>
+                </p>
+                <select
+                  required
+                  value={nuevaSucId}
+                  onChange={(e) => setNuevaSucId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold"
+                >
+                  <option value="">Selecciona nueva tienda...</option>
+                  {sucursales
+                    .filter((s) => s.id !== pnReasig.sucursal_destino_id)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nombre}
+                      </option>
+                    ))}
+                </select>
+                <select
+                  value={motivoReasig}
+                  onChange={(e) =>
+                    setMotivoReasig(
+                      e.target.value as
+                        | "SIN_STOCK_EN_TIENDA"
+                        | "EQUIPO_MALAS_CONDICIONES"
+                        | "SOLICITUD_CLIENTE"
+                        | "OTRO"
+                    )
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-bold"
+                >
+                  <option value="SIN_STOCK_EN_TIENDA">Sin stock en tienda</option>
+                  <option value="EQUIPO_MALAS_CONDICIONES">Equipo en malas condiciones</option>
+                  <option value="SOLICITUD_CLIENTE">Solicitud del cliente</option>
+                  <option value="OTRO">Otro</option>
+                </select>
+                <input
+                  type="text"
+                  required={motivoReasig === "OTRO"}
+                  value={obsReasig}
+                  onChange={(e) => setObsReasig(e.target.value)}
+                  placeholder="Observación (obligatoria si es Otro)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPnReasig(null)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={guardandoReasig || !nuevaSucId}
+                    className="px-3.5 py-1.5 rounded-xl bg-purple-600 text-white font-black disabled:opacity-50"
+                  >
+                    {guardandoReasig ? "Guardando..." : "Confirmar"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {fotoVer && (
           <div className="fixed inset-0 z-60 bg-black/75 flex items-center justify-center p-4" onClick={() => setFotoVer(null)}>

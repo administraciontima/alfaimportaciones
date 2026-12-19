@@ -359,6 +359,7 @@ def listar_mis_prenotas(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.asesor_tienda),
             joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
         )
         .filter(PreNotaVenta.asesor_online_id == usuario.id)
     )
@@ -385,6 +386,7 @@ def listar_prenotas_activas_pos(
         .options(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
         )
         .filter(PreNotaVenta.estado == EstadoPreNota.PENDIENTE.value)
     )
@@ -777,3 +779,124 @@ def descargar_etiqueta_envio_prenota_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="Etiqueta_Envio_{pn.codigo}.pdf"'},
     )
+
+
+MOTIVOS_REASIGNACION_LABELS: dict[str, str] = {
+    "SIN_STOCK_EN_TIENDA": "Sin stock en tienda",
+    "EQUIPO_MALAS_CONDICIONES": "Equipo en malas condiciones",
+    "SOLICITUD_CLIENTE": "Solicitud del cliente",
+    "OTRO": "Otro",
+}
+
+
+class PreNotaReasignarTiendaEntrada(BaseModel):
+    nueva_sucursal_id: int = Field(gt=0)
+    motivo_reasignacion: Literal[
+        "SIN_STOCK_EN_TIENDA",
+        "EQUIPO_MALAS_CONDICIONES",
+        "SOLICITUD_CLIENTE",
+        "OTRO",
+    ]
+    observacion: str = Field(default="", max_length=500)
+
+
+@enrutador.patch("/{pre_nota_id}/reasignar-tienda")
+def reasignar_tienda_prenota(
+    pre_nota_id: int,
+    datos: PreNotaReasignarTiendaEntrada,
+    usuario: Usuario = Depends(requerir_roles(*ROLES_OPERATIVOS_PRENOTAS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Reasigna una Pre-Nota PENDIENTE (no vencida) a otra sucursal activa, conservando intactos
+    asesor_online_id (comisión Lead 8%), foto de cédula, pagos reportados, entrega, vigencia 48h y snapshot original.
+    """
+    from app.modelos import EstadoSucursal
+
+    pn = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pre_nota_id)
+        .first()
+    )
+    if pn is None:
+        raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
+
+    # Validar permisos: dueño online, personal de la tienda actual, o supervisión (LIDER_VENTAS/ADMIN/DIRECTOR)
+    es_dueno = pn.asesor_online_id == usuario.id
+    es_tienda_actual = usuario.sucursal_id is not None and usuario.sucursal_id == pn.sucursal_destino_id
+    es_supervision = usuario.rol in ROLES_AUDITORIA_PRENOTAS
+    if not (es_dueno or es_tienda_actual or es_supervision):
+        raise HTTPException(
+            status_code=403,
+            detail="No tienes permiso para reasignar esta Pre-Nota.",
+        )
+
+    # Verificar vigencia 48h antes de reasignar
+    if verificar_y_vencer_prenota(bd, pn):
+        bd.commit()
+        raise HTTPException(
+            status_code=422,
+            detail="La Pre-Nota superó las 48h de vigencia y se marcó como VENCIDA. Reactívala antes de reasignar.",
+        )
+
+    if pn.estado != EstadoPreNota.PENDIENTE.value:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Solo se pueden reasignar Pre-Notas en estado PENDIENTE (estado actual: {pn.estado}).",
+        )
+
+    if datos.nueva_sucursal_id == pn.sucursal_destino_id:
+        raise HTTPException(
+            status_code=422,
+            detail="La nueva tienda destino debe ser distinta a la tienda asignada actualmente.",
+        )
+
+    nueva_suc = bd.query(Sucursal).filter(Sucursal.id == datos.nueva_sucursal_id).first()
+    if nueva_suc is None:
+        raise HTTPException(status_code=404, detail="Sucursal destino no encontrada.")
+    if nueva_suc.estado != EstadoSucursal.ACTIVA.value:
+        raise HTTPException(status_code=422, detail=f"La sucursal '{nueva_suc.nombre}' no está activa.")
+
+    obs = (datos.observacion or "").strip()
+    if datos.motivo_reasignacion == "OTRO" and len(obs) < 3:
+        raise HTTPException(
+            status_code=422,
+            detail="Cuando el motivo es OTRO debes indicar una observación (mínimo 3 caracteres).",
+        )
+
+    suc_anterior_nombre = pn.sucursal_destino.nombre if pn.sucursal_destino else f"Sucursal #{pn.sucursal_destino_id}"
+    motivo_legible = MOTIVOS_REASIGNACION_LABELS.get(datos.motivo_reasignacion, datos.motivo_reasignacion)
+    motivo_completo = f"{motivo_legible} — {obs}" if obs else motivo_legible
+
+    pn.sucursal_destino_id = nueva_suc.id
+    registrar_historial_prenota(
+        bd,
+        pre_nota_id=pn.id,
+        evento="REASIGNACION_TIENDA",
+        usuario=usuario,
+        campo_modificado="sucursal_destino_id",
+        valor_anterior=suc_anterior_nombre,
+        valor_nuevo=nueva_suc.nombre,
+        motivo=motivo_completo,
+    )
+    bd.commit()
+
+    pn_ref = (
+        bd.query(PreNotaVenta)
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.sucursal_destino),
+            joinedload(PreNotaVenta.historial),
+        )
+        .filter(PreNotaVenta.id == pn.id)
+        .first()
+    )
+    resp = serializar_prenota(pn_ref, incluir_historial=True)
+    resp["sucursal_anterior_nombre"] = suc_anterior_nombre
+    resp["motivo_reasignacion_texto"] = motivo_completo
+    return resp

@@ -15,6 +15,7 @@ import {
   History,
   Plus,
   RefreshCw,
+  Repeat2,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -80,6 +81,14 @@ interface PreNotaItem {
   asesor_online_nombre: string;
   sucursal_destino_id: number;
   sucursal_destino_nombre: string;
+  fue_reasignada?: boolean;
+  ultima_reasignacion?: {
+    desde: string;
+    hacia: string;
+    motivo: string;
+    usuario_nombre: string;
+    timestamp: string | null;
+  } | null;
   origen_venta?: "LEAD" | "PASILLO";
   cliente_nombre: string;
   cliente_cedula: string;
@@ -140,7 +149,10 @@ function fmtVencimientoWa(iso: string | null | undefined): string {
   return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
-function formatearWhatsAppPreNota(pn: PreNotaItem): string {
+function formatearWhatsAppPreNota(
+  pn: PreNotaItem,
+  reasig?: { desde: string; hacia: string; motivo: string } | null
+): string {
   const esPasillo = pn.origen_venta === "PASILLO";
   const etiquetaAsesor = esPasillo ? "Asesor (Pasillo)" : "Asesor Online (Lead)";
   const cedulaExtra = pn.tiene_foto_cedula ? " *(Foto cargada en sistema ✅)*" : "";
@@ -203,8 +215,15 @@ function formatearWhatsAppPreNota(pn: PreNotaItem): string {
   const captureExtra = pn.tiene_foto_comprobante ? " *(Capture en sistema ✅)*" : "";
   const obs = (pn.observaciones_online || "").trim() || "Sin observaciones";
 
+  const encabezado = reasig
+    ? [
+        `🔄 *PRE-NOTA REASIGNADA* — Desde *${reasig.desde}* → *${reasig.hacia}*`,
+        `📌 *Motivo:* ${reasig.motivo}`,
+      ]
+    : ["📋 *NUEVA PRE-NOTA CARGADA — ALFA IMPORTACIONES*"];
+
   return [
-    "📋 *NUEVA PRE-NOTA CARGADA — ALFA IMPORTACIONES*",
+    ...encabezado,
     "━━━━━━━━━━━━━━━━━━━━",
     `🔖 *Código:* ${pn.codigo}`,
     `🏪 *Tienda Destino:* ${pn.sucursal_destino_nombre || "Tienda"}`,
@@ -648,8 +667,64 @@ export default function PaginaPreNotasVenta() {
   };
 
   const [pnCopiadaId, setPnCopiadaId] = useState<number | null>(null);
-  const [pnConfirmWa, setPnConfirmWa] = useState<{ pn: PreNotaItem; titulo: string } | null>(null);
+  const [pnConfirmWa, setPnConfirmWa] = useState<{
+    pn: PreNotaItem;
+    titulo: string;
+    reasig?: { desde: string; hacia: string; motivo: string } | null;
+  } | null>(null);
   const [copiadoModalWa, setCopiadoModalWa] = useState(false);
+
+  // Modal Reasignar Tienda
+  const [pnReasignar, setPnReasignar] = useState<PreNotaItem | null>(null);
+  const [reasigSucId, setReasigSucId] = useState<string>("");
+  const [reasigMotivo, setReasigMotivo] = useState<
+    "SIN_STOCK_EN_TIENDA" | "EQUIPO_MALAS_CONDICIONES" | "SOLICITUD_CLIENTE" | "OTRO"
+  >("SIN_STOCK_EN_TIENDA");
+  const [reasigObs, setReasigObs] = useState("");
+  const [reasignando, setReasignando] = useState(false);
+
+  const abrirReasignar = (pn: PreNotaItem) => {
+    setPnReasignar(pn);
+    const otra = sucursales.find((s) => s.id !== pn.sucursal_destino_id);
+    setReasigSucId(otra ? String(otra.id) : "");
+    setReasigMotivo("SIN_STOCK_EN_TIENDA");
+    setReasigObs("");
+  };
+
+  const confirmarReasignacion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pnReasignar || !reasigSucId) return;
+    setError(null);
+    setReasignando(true);
+    try {
+      const resp = await solicitarApi<
+        PreNotaItem & { sucursal_anterior_nombre?: string; motivo_reasignacion_texto?: string }
+      >(`/api/pre-notas/${pnReasignar.id}/reasignar-tienda`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          nueva_sucursal_id: Number(reasigSucId),
+          motivo_reasignacion: reasigMotivo,
+          observacion: reasigObs.trim(),
+        }),
+      });
+      const desde = resp.sucursal_anterior_nombre || pnReasignar.sucursal_destino_nombre;
+      const hacia = resp.sucursal_destino_nombre;
+      const motivoTxt = resp.motivo_reasignacion_texto || reasigMotivo;
+      setMensaje(`Pre-Nota ${resp.codigo} reasignada: ${desde} → ${hacia}.`);
+      setPnReasignar(null);
+      setCopiadoModalWa(false);
+      setPnConfirmWa({
+        pn: resp,
+        titulo: `Pre-Nota ${resp.codigo} reasignada a ${hacia}`,
+        reasig: { desde, hacia, motivo: motivoTxt },
+      });
+      await cargarTodo();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "No se pudo reasignar la Pre-Nota.");
+    } finally {
+      setReasignando(false);
+    }
+  };
 
   const copiarWhatsApp = async (pn: PreNotaItem) => {
     try {
@@ -1505,6 +1580,14 @@ export default function PaginaPreNotasVenta() {
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => abrirReasignar(pn)}
+                                  className="px-2 py-1 rounded-lg border border-purple-300 bg-purple-50 hover:bg-purple-600 hover:text-white text-purple-800 font-bold cursor-pointer inline-flex items-center gap-1"
+                                  title="Reasignar Tienda Destino"
+                                >
+                                  <Repeat2 className="w-3 h-3" /> Reasignar
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => abrirEditar(pn)}
                                   className="px-2 py-1 rounded-lg bg-[#EDF3FA] hover:bg-[#003566] hover:text-white text-[#003566] font-bold cursor-pointer inline-flex items-center gap-1"
                                 >
@@ -1625,7 +1708,21 @@ export default function PaginaPreNotasVenta() {
                     auditoriaItems.map((pn) => (
                       <tr key={pn.id} className="hover:bg-slate-50">
                         <td className="py-2.5 pr-2">
-                          <div className="font-mono font-bold text-[#003566]">{pn.codigo}</div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="font-mono font-bold text-[#003566]">{pn.codigo}</span>
+                            {pn.fue_reasignada && (
+                              <span
+                                className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-black"
+                                title={
+                                  pn.ultima_reasignacion
+                                    ? `Reasignada desde ${pn.ultima_reasignacion.desde} → ${pn.ultima_reasignacion.hacia} (${pn.ultima_reasignacion.motivo})`
+                                    : "Pre-Nota reasignada de tienda"
+                                }
+                              >
+                                Reasignada
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-600">{pn.asesor_online_nombre}</div>
                           <div className="text-[10px] text-slate-400">{pn.sucursal_destino_nombre}</div>
                         </td>
@@ -1687,22 +1784,32 @@ export default function PaginaPreNotasVenta() {
                               </button>
                             )}
                             {pn.estado === "PENDIENTE" && (
-                              <button
-                                type="button"
-                                onClick={() => void copiarWhatsApp(pn)}
-                                className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
-                                title="Copiar Aviso para Tienda (WhatsApp)"
-                              >
-                                {pnCopiadaId === pn.id ? (
-                                  <>
-                                    <Check className="w-3 h-3" /> Copiado
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3 h-3" /> Copiar Aviso (WhatsApp)
-                                  </>
-                                )}
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void copiarWhatsApp(pn)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                                  title="Copiar Aviso para Tienda (WhatsApp)"
+                                >
+                                  {pnCopiadaId === pn.id ? (
+                                    <>
+                                      <Check className="w-3 h-3" /> Copiado
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" /> Copiar Aviso (WhatsApp)
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirReasignar(pn)}
+                                  className="px-2 py-1 rounded-lg border border-purple-300 bg-purple-50 hover:bg-purple-600 hover:text-white text-purple-800 font-bold cursor-pointer inline-flex items-center gap-1"
+                                  title="Reasignar Tienda Destino"
+                                >
+                                  <Repeat2 className="w-3 h-3" /> Reasignar
+                                </button>
+                              </>
                             )}
                             <button
                               type="button"
@@ -2004,7 +2111,7 @@ export default function PaginaPreNotasVenta() {
                 Comparte este aviso en el grupo o chat de la tienda destino para agilizar la atención en mostrador:
               </p>
               <pre className="whitespace-pre-wrap font-sans text-xs bg-slate-50 border border-slate-200 rounded-xl p-3.5 max-h-72 overflow-y-auto text-slate-800 leading-relaxed">
-                {formatearWhatsAppPreNota(pnConfirmWa.pn)}
+                {formatearWhatsAppPreNota(pnConfirmWa.pn, pnConfirmWa.reasig)}
               </pre>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
@@ -2013,7 +2120,7 @@ export default function PaginaPreNotasVenta() {
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(
-                        formatearWhatsAppPreNota(pnConfirmWa.pn)
+                        formatearWhatsAppPreNota(pnConfirmWa.pn, pnConfirmWa.reasig)
                       );
                       setCopiadoModalWa(true);
                       setTimeout(() => setCopiadoModalWa(false), 2500);
@@ -2029,13 +2136,16 @@ export default function PaginaPreNotasVenta() {
                     </>
                   ) : (
                     <>
-                      <Copy className="w-4 h-4" /> Copiar Aviso para WhatsApp
+                      <Copy className="w-4 h-4" />{" "}
+                      {pnConfirmWa.reasig
+                        ? "Copiar Aviso de Reasignación para WhatsApp"
+                        : "Copiar Aviso para WhatsApp"}
                     </>
                   )}
                 </button>
                 <a
                   href={`https://wa.me/?text=${encodeURIComponent(
-                    formatearWhatsAppPreNota(pnConfirmWa.pn)
+                    formatearWhatsAppPreNota(pnConfirmWa.pn, pnConfirmWa.reasig)
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -2046,6 +2156,116 @@ export default function PaginaPreNotasVenta() {
                 </a>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Reasignar Tienda */}
+      {pnReasignar && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setPnReasignar(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-purple-50">
+              <h3 className="text-sm font-black text-purple-950 flex items-center gap-2">
+                <Repeat2 className="w-4 h-4 text-purple-700" />
+                Reasignar Tienda — {pnReasignar.codigo}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPnReasignar(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={confirmarReasignacion} className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-[11px] text-slate-500">Tienda actual:</p>
+                <p className="font-black text-slate-900 text-sm">
+                  {pnReasignar.sucursal_destino_nombre}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Cliente: <b>{pnReasignar.cliente_nombre}</b> · {pnReasignar.modelo_ofrecido_actual}
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nueva Tienda Destino *</label>
+                <select
+                  required
+                  value={reasigSucId}
+                  onChange={(e) => setReasigSucId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                >
+                  <option value="">Selecciona nueva tienda...</option>
+                  {sucursales
+                    .filter((s) => s.id !== pnReasignar.sucursal_destino_id)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nombre}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Motivo de Reasignación *</label>
+                <select
+                  value={reasigMotivo}
+                  onChange={(e) =>
+                    setReasigMotivo(
+                      e.target.value as
+                        | "SIN_STOCK_EN_TIENDA"
+                        | "EQUIPO_MALAS_CONDICIONES"
+                        | "SOLICITUD_CLIENTE"
+                        | "OTRO"
+                    )
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                >
+                  <option value="SIN_STOCK_EN_TIENDA">Sin stock en tienda</option>
+                  <option value="EQUIPO_MALAS_CONDICIONES">Equipo en malas condiciones</option>
+                  <option value="SOLICITUD_CLIENTE">Solicitud del cliente</option>
+                  <option value="OTRO">Otro</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Observación {reasigMotivo === "OTRO" ? "*" : "(opcional)"}
+                </label>
+                <textarea
+                  rows={2}
+                  required={reasigMotivo === "OTRO"}
+                  value={reasigObs}
+                  onChange={(e) => setReasigObs(e.target.value)}
+                  placeholder="Ej: La unidad en T38 tenía detalle de pantalla, se envía cliente a INFOT."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPnReasignar(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={reasignando || !reasigSucId}
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black disabled:opacity-50 cursor-pointer"
+                >
+                  {reasignando ? "Reasignando..." : "Confirmar Reasignación"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

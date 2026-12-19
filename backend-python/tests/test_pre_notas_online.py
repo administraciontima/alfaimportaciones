@@ -316,3 +316,181 @@ def test_flujo_completo_prenotas_online_48h_pos_comision_y_rbac() -> None:
             assert encontrada["tiene_diferencia_vs_prenota"] is True
             assert encontrada["venta_id"] == vta["id"]
             assert any(h["evento"] == "COMPLETADA_EN_TIENDA" for h in encontrada["historial"])
+
+
+def test_reasignacion_tienda_prenota_pos_validaciones_y_cierre() -> None:
+    suf = uuid.uuid4().hex[:6].upper()
+    with TestClient(app) as client:
+        hdr_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+
+        bd = SesionLocal()
+        try:
+            sucs = bd.query(Sucursal).order_by(Sucursal.id.asc()).all()
+            t38 = next((s for s in sucs if "T38" in (s.nombre or "").upper()), None)
+            v30 = next((s for s in sucs if "V30" in (s.nombre or "").upper()), None)
+            if t38 is None or v30 is None:
+                tiendas = [s for s in sucs if "ALMAC" not in (s.nombre or "").upper()]
+                assert len(tiendas) >= 2
+                t38, v30 = tiendas[0], tiendas[1]
+
+            u_asesora = Usuario(
+                nombre=f"Asesora Reasig {suf}",
+                usuario=f"as_reasig_{suf.lower()}",
+                correo=f"as_reasig_{suf.lower()}@alfa.test",
+                clave_hash=generar_hash_clave("Clave123!"),
+                rol=RolUsuario.ASESORA.value,
+                modalidad=ModalidadPersonal.ONLINE.value,
+                sucursal_id=t38.id,
+                tiene_acceso=True,
+                activo=True,
+                debe_cambiar_clave=False,
+            )
+            bd.add(u_asesora)
+            bd.flush()
+
+            eq_v30 = Equipo(
+                serial=f"SN-REASIG-{suf}",
+                marca="DELL",
+                modelo="LATITUDE 5310",
+                categoria="Laptop",
+                ubicacion_id=v30.id,
+                sub_almacen=SubAlmacenGuaparo.PRODUCTO_TERMINADO.value,
+                estado=EstadoEquipo.LISTO.value,
+                costo_compra_usd=Decimal("120.00"),
+                costo_base_usd=Decimal("120.00"),
+                costo_final_usd=Decimal("120.00"),
+                valor_remanente_usd=Decimal("120.00"),
+                precio_promo_usd=Decimal("280.00"),
+            )
+            bd.add(eq_v30)
+            bd.flush()
+
+            inst_usd = (
+                bd.query(InstrumentoFinanciero)
+                .filter(InstrumentoFinanciero.moneda == "USD", InstrumentoFinanciero.activo.is_(True))
+                .first()
+            )
+            assert inst_usd is not None
+            bd.commit()
+
+            t38_id, v30_id = t38.id, v30.id
+            eq_v30_id = eq_v30.id
+            inst_id = inst_usd.id
+            asesora_id = u_asesora.id
+            usr_as = u_asesora.usuario
+        finally:
+            bd.close()
+
+        hdr_as = _login(client, usr_as, "Clave123!")
+
+        # 1. Crear Pre-Nota en Local T38 con pago estimado
+        r_pn = client.post(
+            "/api/pre-notas",
+            headers=hdr_as,
+            json={
+                "sucursal_destino_id": t38_id,
+                "origen_venta": "LEAD",
+                "cliente_nombre": f"Cliente Reasignado {suf}",
+                "cliente_cedula": f"V-259988{suf[:2]}",
+                "cliente_telefono": "04149998877",
+                "modelo_ofrecido": "DELL LATITUDE 5310",
+                "precio_ofrecido_usd": 280.0,
+                "pagos_estimados": [{"metodo": "Efectivo USD", "monto_usd": 280.0, "referencia": f"EF-{suf}"}],
+            },
+        )
+        assert r_pn.status_code == 201, r_pn.text
+        pn = r_pn.json()
+        pn_id = pn["id"]
+        vence_orig = pn["vence_en"]
+
+        # 2. Rechazo 422 al intentar reasignar a la misma tienda (T38 -> T38)
+        r_misma = client.patch(
+            f"/api/pre-notas/{pn_id}/reasignar-tienda",
+            headers=hdr_as,
+            json={"nueva_sucursal_id": t38_id, "motivo_reasignacion": "SIN_STOCK_EN_TIENDA"},
+        )
+        assert r_misma.status_code == 422, r_misma.text
+
+        # 3. Reasignación exitosa T38 -> V30 por EQUIPO_MALAS_CONDICIONES
+        r_ok = client.patch(
+            f"/api/pre-notas/{pn_id}/reasignar-tienda",
+            headers=hdr_as,
+            json={
+                "nueva_sucursal_id": v30_id,
+                "motivo_reasignacion": "EQUIPO_MALAS_CONDICIONES",
+                "observacion": "Pantalla con línea en T38",
+            },
+        )
+        assert r_ok.status_code == 200, r_ok.text
+        pn_r = r_ok.json()
+        assert pn_r["sucursal_destino_id"] == v30_id
+        assert pn_r["asesor_online_id"] == asesora_id
+        assert pn_r["vence_en"] == vence_orig
+        assert pn_r["fue_reasignada"] is True
+        assert len(pn_r["pagos_estimados"]) == 1
+        assert any(h["evento"] == "REASIGNACION_TIENDA" for h in pn_r["historial"])
+
+        # 4. Verificar cola POS: desapareció de T38 y aparece en V30 con fue_reasignada=True
+        cola_t38 = client.get(f"/api/pre-notas/activas-pos?sucursal_id={t38_id}", headers=hdr_admin).json()["items"]
+        assert all(x["id"] != pn_id for x in cola_t38)
+        cola_v30 = client.get(f"/api/pre-notas/activas-pos?sucursal_id={v30_id}", headers=hdr_admin).json()["items"]
+        en_v30 = next((x for x in cola_v30 if x["id"] == pn_id), None)
+        assert en_v30 is not None
+        assert en_v30["fue_reasignada"] is True
+
+        # 5. Cerrar venta en la nueva tienda (V30-V31) asignando Serial y verificando Balance $0.00
+        r_vta = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": v30_id,
+                "pre_nota_id": pn_id,
+                "origen_venta": "LEAD",
+                "canal_visita": "WhatsApp",
+                "entrega": "Tienda",
+                "sin_cargador": True,
+                "items": [{"equipo_id": eq_v30_id, "cantidad": 1, "precio_pactado_usd": 280.0}],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 280.0}],
+            },
+        )
+        assert r_vta.status_code == 201, r_vta.text
+        assert r_vta.json()["asesor_id"] == asesora_id
+        _verificar_balance_cuadrado(client, hdr_admin)
+
+        # 6. Rechazo 422 al intentar reasignar una Pre-Nota ya COMPLETADA
+        r_comp = client.patch(
+            f"/api/pre-notas/{pn_id}/reasignar-tienda",
+            headers=hdr_admin,
+            json={"nueva_sucursal_id": t38_id, "motivo_reasignacion": "SOLICITUD_CLIENTE"},
+        )
+        assert r_comp.status_code == 422, r_comp.text
+
+        # 7. Rechazo 422 al intentar reasignar una Pre-Nota VENCIDA (>48h)
+        r_pn2 = client.post(
+            "/api/pre-notas",
+            headers=hdr_as,
+            json={
+                "sucursal_destino_id": t38_id,
+                "cliente_nombre": f"Cliente Vencido {suf}",
+                "cliente_cedula": f"V-259977{suf[:2]}",
+                "cliente_telefono": "04140001122",
+                "modelo_ofrecido": "DELL LATITUDE 5310",
+                "precio_ofrecido_usd": 280.0,
+            },
+        )
+        assert r_pn2.status_code == 201, r_pn2.text
+        pn2_id = r_pn2.json()["id"]
+        bd2 = SesionLocal()
+        try:
+            obj2 = bd2.query(PreNotaVenta).filter(PreNotaVenta.id == pn2_id).first()
+            obj2.vence_en = datetime.now(timezone.utc) - timedelta(hours=2)
+            bd2.commit()
+        finally:
+            bd2.close()
+
+        r_venc = client.patch(
+            f"/api/pre-notas/{pn2_id}/reasignar-tienda",
+            headers=hdr_as,
+            json={"nueva_sucursal_id": v30_id, "motivo_reasignacion": "SIN_STOCK_EN_TIENDA"},
+        )
+        assert r_venc.status_code == 422, r_venc.text
