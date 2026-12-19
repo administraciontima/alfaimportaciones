@@ -433,6 +433,25 @@ export default function DisenoDashboard({
           visible: tieneMod("inventario_equipos", true),
         },
         {
+          href: "/dashboard/logistica/control-almacen",
+          etiqueta: "Control Interno ALM-01",
+          icono: <ClipboardList className="w-4 h-4 shrink-0" />,
+          visible: tieneMod(
+            "inventario_equipos",
+            esAdmin ||
+              esDirector ||
+              usuario.rol === "ENCARGADO_ALMACEN" ||
+              usuario.rol === "LOGISTICA" ||
+              usuario.rol === "TECNICO"
+          ),
+        },
+        {
+          href: "/dashboard/finanzas/inventario-consolidado",
+          etiqueta: "Inventario Consolidado",
+          icono: <BarChart3 className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("contabilidad", esAdmin || esDirector),
+        },
+        {
           href: "/dashboard/logistica/auditoria-inventario",
           etiqueta: "Auditoría Semanal y 80/20",
           icono: <CheckSquare className="w-4 h-4 shrink-0" />,

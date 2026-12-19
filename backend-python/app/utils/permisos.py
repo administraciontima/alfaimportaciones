@@ -206,6 +206,22 @@ PERMISOS_POR_ROL: dict[str, list[str]] = {
             "auditoria",
         ],
     ),
+    RolUsuario.ENCARGADO_ALMACEN.value: _con_edicion(
+        claves_editar=[
+            "recepcion_serial",
+            "traslados",
+            "inventario_equipos",
+            "auditoria_inventario",
+            "taller_recepcion",
+            "taller_preparaciones",
+            "taller_repuestos",
+            "exportar_reportes",
+        ],
+        solo_ver=[
+            "trazabilidad_serial",
+            "taller_resumen",
+        ],
+    ),
     RolUsuario.LOGISTICA.value: _con_edicion(
         claves_editar=[
             "ventas_pos",
@@ -502,6 +518,8 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/cierre-diario", "cierre_diario"),
     ("/api/catalogo", "catalogo_precios"),
     # Logística e Inventario
+    ("/api/almacen", ("inventario_equipos", "taller_preparaciones", "taller_repuestos", "recepcion_serial")),
+    ("/api/contabilidad/inventario-consolidado", ("contabilidad", "panel_direccion", "administracion")),
     ("/api/logistica/compras", "compras_logistica"),
     ("/api/logistica/importaciones", "compras_logistica"),
     ("/api/logistica/proveedores", "compras_logistica"),

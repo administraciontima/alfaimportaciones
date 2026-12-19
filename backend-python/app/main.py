@@ -908,6 +908,8 @@ app.include_router(recepcion_tecnica.enrutador)
 app.include_router(garantias.enrutador)
 app.include_router(tabulador_precios.enrutador)
 app.include_router(subalmacenes.enrutador)
+from app.rutas import almacen_control
+app.include_router(almacen_control.enrutador)
 app.include_router(prenotas.enrutador)
 app.include_router(ventas_vivo.enrutador)
 app.include_router(lider_ventas.enrutador)

@@ -45,6 +45,8 @@ enrutador = APIRouter(tags=["Sub-Almacenes Guaparo y Tabulador Componentes"])
 ROLES_OPERATIVOS_ALMACEN = (
     RolUsuario.DIRECCION,
     RolUsuario.ADMINISTRACION,
+    RolUsuario.DIRECTOR,
+    RolUsuario.ENCARGADO_ALMACEN,
     RolUsuario.LOGISTICA,
     RolUsuario.TECNICO,
     RolUsuario.LIDER,
@@ -242,14 +244,37 @@ def obtener_resumen_subalmacenes(
                 tot += v
         return tot.quantize(Decimal("0.01"))
 
+    from app.modelos_logistica import ComponenteDanado, EstadoComponenteDanado
+
+    danados_act = (
+        bd.query(ComponenteDanado)
+        .filter(
+            ComponenteDanado.descontado_stock.is_(True),
+            ComponenteDanado.estado.notin_(
+                [EstadoComponenteDanado.DESECHO_MERMA.value, EstadoComponenteDanado.RESUELTO_PROVEEDOR.value]
+            ),
+        )
+        .all()
+    )
+    dan_unidades = sum((int(d.cantidad or 0) for d in danados_act), 0)
+    dan_valor = sum((Decimal(str(d.costo_total_usd or 0)) for d in danados_act), Decimal("0.00")).quantize(Decimal("0.01"))
+
     tarjetas = [
         {
             "clave": SubAlmacenGuaparo.COMPONENTES.value,
-            "nombre": "Componentes",
-            "cuenta_contable": "1.1.05",
+            "nombre": "Componentes Sanos",
+            "cuenta_contable": "1.1.05.01",
             "cantidad_registros": len(stocks_comp),
             "unidades": comp_unidades,
             "valor_usd": float(comp_valor) if ver_costos else None,
+        },
+        {
+            "clave": SubAlmacenGuaparo.COMPONENTES_DANADOS.value,
+            "nombre": "Componentes Dañados",
+            "cuenta_contable": "1.1.05.02",
+            "cantidad_registros": len(danados_act),
+            "unidades": dan_unidades,
+            "valor_usd": float(dan_valor) if ver_costos else None,
         },
         {
             "clave": SubAlmacenGuaparo.PREPARACION.value,

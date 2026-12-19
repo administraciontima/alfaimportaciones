@@ -531,7 +531,9 @@ def obtener_balance_general(
     )
     inv_transito_usd += lotes_trn_usd + comps_trn_usd
 
-    # 1.1.05 Inventario Componentes (prioriza Costo Promedio Ponderado exacto; fallback a costo_referencia_usd)
+    # 1.1.05.01 Inventario Componentes Sanos (prioriza Costo Promedio Ponderado exacto; fallback a costo_referencia_usd)
+    from app.modelos_logistica import ComponenteDanado, EstadoComponenteDanado
+
     stocks_pond = bd.query(StockComponentePonderado).filter(StockComponentePonderado.cantidad > 0).all()
     inv_comp_usd = sum((Decimal(str(s.valor_total_usd or 0)) for s in stocks_pond), Decimal("0"))
     art_ids_pond = {s.articulo_id for s in stocks_pond if s.articulo_id is not None}
@@ -548,6 +550,19 @@ def obtener_balance_general(
             c_ref = Decimal(art.precios[0].costo_referencia_usd or 0) if (art and art.precios) else Decimal("0")
             inv_comp_usd += c_ref * int(st)
 
+    # 1.1.05.02 Inventario Componentes Dañados / Cuarentena (activos aún no dados de baja a merma)
+    danados_activos = (
+        bd.query(ComponenteDanado)
+        .filter(
+            ComponenteDanado.descontado_stock.is_(True),
+            ComponenteDanado.estado.notin_(
+                [EstadoComponenteDanado.DESECHO_MERMA.value, EstadoComponenteDanado.RESUELTO_PROVEEDOR.value]
+            ),
+        )
+        .all()
+    )
+    inv_comp_danados_usd = sum((Decimal(str(d.costo_total_usd or 0)) for d in danados_activos), Decimal("0"))
+
     # 1.2.01 Activos Fijos netos
     hoy = obtener_fecha_hoy()
     activos_fijos_usd = Decimal("0")
@@ -556,7 +571,16 @@ def obtener_balance_general(
         meses = max(0, int((hoy - af.fecha_compra).days / 30))
         activos_fijos_usd += max(Decimal("0"), af.costo_usd - min(af.costo_usd, dep_m * Decimal(meses)))
 
-    total_activos = cajas_usd + cxc_usd + inv_disp_usd + inv_prep_usd + inv_transito_usd + inv_comp_usd + activos_fijos_usd
+    total_activos = (
+        cajas_usd
+        + cxc_usd
+        + inv_disp_usd
+        + inv_prep_usd
+        + inv_transito_usd
+        + inv_comp_usd
+        + inv_comp_danados_usd
+        + activos_fijos_usd
+    )
 
     # PASIVOS
     cxp_gastos = sum(
@@ -640,7 +664,8 @@ def obtener_balance_general(
                 {"codigo": "1.1.07", "nombre": "Cuentas por Cobrar — Cashea", "saldo_usd": _r2(cxc_cashea_usd)},
                 {"codigo": "1.1.03", "nombre": "Inventario de Equipos Disponibles", "saldo_usd": _r2(inv_disp_usd)},
                 {"codigo": "1.1.04", "nombre": "Inventario Equipos en Preparación", "saldo_usd": _r2(inv_prep_usd)},
-                {"codigo": "1.1.05", "nombre": "Inventario Componentes y Accesorios", "saldo_usd": _r2(inv_comp_usd)},
+                {"codigo": "1.1.05", "nombre": "Inventario Componentes Sanos (1.1.05.01)", "saldo_usd": _r2(inv_comp_usd)},
+                {"codigo": "1.1.05.02", "nombre": "Inventario Componentes Dañados / Cuarentena", "saldo_usd": _r2(inv_comp_danados_usd)},
                 {"codigo": "1.1.06", "nombre": "Inventario en Tránsito", "saldo_usd": _r2(inv_transito_usd)},
                 {"codigo": "1.2.01", "nombre": "Activos Fijos Netos", "saldo_usd": _r2(activos_fijos_usd)},
             ],
@@ -1115,4 +1140,151 @@ def repartir_utilidades_socios(
         "monto_total_usd": _r2(total_repartir),
         "instrumento": inst.nombre,
         "desglose": desglose,
+    }
+
+
+@enrutador.get("/inventario-consolidado")
+def obtener_inventario_consolidado(
+    _usuario: Usuario = Depends(require_permission("estados_financieros", modo="ver")),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Tablero Consolidado de Inventarios para Administración y Gerencia:
+    - Bloque 1 (Operativo): Local T38 (1.1.03), Local V30-V31 (1.1.03), ALM-01 Producto Terminado (1.1.03),
+      ALM-01 Preparación (1.1.04) y ALM-01 Componentes Sanos (1.1.05.01).
+    - Bloque 2 (Cuarentena / Dañados): ALM-01 Incidencias (1.1.04), ALM-01 Cementerio (1.1.04) y
+      ALM-01 Componentes Dañados (1.1.05.02).
+    """
+    from app.modelos import Sucursal
+    from app.modelos_logistica import ComponenteDanado, EstadoComponenteDanado, SubAlmacenGuaparo
+    from app.servicios.subalmacenes_servicio import obtener_almacen_guaparo, resolver_sub_almacen_equipo
+
+    alm = obtener_almacen_guaparo(bd)
+    sucursales = {s.id: s for s in bd.query(Sucursal).all()}
+
+    def _costo_eq(e: Equipo, es_cem: bool = False) -> Decimal:
+        if es_cem:
+            return Decimal(str(e.valor_remanente_usd or 0))
+        v = Decimal(str(e.costo_final_usd or 0))
+        if v <= 0:
+            v = Decimal(str(e.costo_compra_usd or 0)) + Decimal(str(e.costo_flete_usd or 0)) + Decimal(str(e.costo_taller_usd or 0))
+        return v
+
+    equipos_activos = (
+        bd.query(Equipo)
+        .filter(Equipo.estado.notin_([EstadoEquipo.VENDIDO.value, EstadoEquipo.EN_TRANSITO.value, "BAJA"]))
+        .all()
+    )
+
+    tiendas_map: dict[int, dict[str, Any]] = {}
+    for sid, s in sucursales.items():
+        if sid == alm.id:
+            continue
+        tiendas_map[sid] = {
+            "clave": f"TIENDA_{sid}",
+            "nombre": s.nombre,
+            "cuenta_contable": "1.1.03",
+            "unidades": 0,
+            "valor_usd": Decimal("0.00"),
+        }
+
+    alm_pt = {"clave": "ALM_PRODUCTO_TERMINADO", "nombre": f"{alm.nombre} — Producto Terminado", "cuenta_contable": "1.1.03", "unidades": 0, "valor_usd": Decimal("0.00")}
+    alm_prep = {"clave": "ALM_PREPARACION", "nombre": f"{alm.nombre} — Preparación", "cuenta_contable": "1.1.04", "unidades": 0, "valor_usd": Decimal("0.00")}
+    alm_inc = {"clave": "ALM_INCIDENCIAS", "nombre": f"{alm.nombre} — Incidencias", "cuenta_contable": "1.1.04", "unidades": 0, "valor_usd": Decimal("0.00")}
+    alm_cem = {"clave": "ALM_CEMENTERIO", "nombre": f"{alm.nombre} — Cementerio (Donantes)", "cuenta_contable": "1.1.04", "unidades": 0, "valor_usd": Decimal("0.00")}
+
+    for eq in equipos_activos:
+        sub = resolver_sub_almacen_equipo(eq)
+        if eq.ubicacion_id == alm.id:
+            if sub == SubAlmacenGuaparo.PRODUCTO_TERMINADO.value:
+                alm_pt["unidades"] += 1
+                alm_pt["valor_usd"] += _costo_eq(eq)
+            elif sub == SubAlmacenGuaparo.INCIDENCIAS.value:
+                alm_inc["unidades"] += 1
+                alm_inc["valor_usd"] += _costo_eq(eq)
+            elif sub == SubAlmacenGuaparo.CEMENTERIO.value:
+                alm_cem["unidades"] += 1
+                alm_cem["valor_usd"] += _costo_eq(eq, es_cem=True)
+            else:
+                alm_prep["unidades"] += 1
+                alm_prep["valor_usd"] += _costo_eq(eq)
+        else:
+            tb = tiendas_map.get(eq.ubicacion_id)
+            if tb is not None:
+                tb["unidades"] += 1
+                tb["valor_usd"] += _costo_eq(eq)
+
+    # Componentes Sanos (1.1.05.01)
+    stocks_sanos = bd.query(StockComponentePonderado).filter(StockComponentePonderado.cantidad > 0).all()
+    comp_sanos_uds = sum((int(s.cantidad or 0) for s in stocks_sanos), 0)
+    comp_sanos_val = sum((Decimal(str(s.valor_total_usd or 0)) for s in stocks_sanos), Decimal("0.00"))
+    alm_comp_sanos = {
+        "clave": "ALM_COMPONENTES_SANOS",
+        "nombre": "Componentes Sanos (Stock Disponible)",
+        "cuenta_contable": "1.1.05.01",
+        "unidades": comp_sanos_uds,
+        "valor_usd": comp_sanos_val,
+    }
+
+    # Componentes Dañados / Cuarentena (1.1.05.02)
+    danados_act = (
+        bd.query(ComponenteDanado)
+        .filter(
+            ComponenteDanado.descontado_stock.is_(True),
+            ComponenteDanado.estado.notin_(
+                [EstadoComponenteDanado.DESECHO_MERMA.value, EstadoComponenteDanado.RESUELTO_PROVEEDOR.value]
+            ),
+        )
+        .all()
+    )
+    comp_dan_uds = sum((int(d.cantidad or 0) for d in danados_act), 0)
+    comp_dan_val = sum((Decimal(str(d.costo_total_usd or 0)) for d in danados_act), Decimal("0.00"))
+    alm_comp_danados = {
+        "clave": "ALM_COMPONENTES_DANADOS",
+        "nombre": f"{alm.nombre} — Componentes Dañados (Cuarentena)",
+        "cuenta_contable": "1.1.05.02",
+        "unidades": comp_dan_uds,
+        "valor_usd": comp_dan_val,
+    }
+
+    bloque_operativo_raw = [*tiendas_map.values(), alm_pt, alm_prep, alm_comp_sanos]
+    bloque_cuarentena_raw = [alm_inc, alm_cem, alm_comp_danados]
+
+    sub_op_usd = sum((Decimal(str(x["valor_usd"])) for x in bloque_operativo_raw), Decimal("0.00"))
+    sub_cua_usd = sum((Decimal(str(x["valor_usd"])) for x in bloque_cuarentena_raw), Decimal("0.00"))
+    total_inv_usd = sub_op_usd + sub_cua_usd
+
+    bal = obtener_balance_general(_usuario=_usuario, bd=bd)
+    act_t = float((bal.get("activos") or {}).get("total_usd", 0) or 0)
+    pas_t = float((bal.get("pasivos") or {}).get("total_usd", 0) or 0)
+    pat_t = float((bal.get("patrimonio") or {}).get("total_usd", 0) or 0)
+    diff_bal = round(abs(act_t - (pas_t + pat_t)), 2)
+
+    return {
+        "fecha_corte": obtener_fecha_hoy().isoformat(),
+        "bloque_operativo": {
+            "titulo": "Inventario Operativo",
+            "subtotal_usd": _r2(sub_op_usd),
+            "total_unidades": sum(int(x["unidades"]) for x in bloque_operativo_raw),
+            "items": [
+                {**x, "valor_usd": _r2(x["valor_usd"])}
+                for x in bloque_operativo_raw
+            ],
+        },
+        "bloque_cuarentena": {
+            "titulo": "Inventario en Cuarentena / Dañados",
+            "subtotal_usd": _r2(sub_cua_usd),
+            "total_unidades": sum(int(x["unidades"]) for x in bloque_cuarentena_raw),
+            "items": [
+                {**x, "valor_usd": _r2(x["valor_usd"])}
+                for x in bloque_cuarentena_raw
+            ],
+        },
+        "resumen_global": {
+            "total_inventario_usd": _r2(total_inv_usd),
+            "porcentaje_operativo": round(float(sub_op_usd / total_inv_usd * 100), 2) if total_inv_usd > 0 else 100.0,
+            "porcentaje_cuarentena": round(float(sub_cua_usd / total_inv_usd * 100), 2) if total_inv_usd > 0 else 0.0,
+            "balance_cuadrado": diff_bal <= 0.01,
+            "diferencia_cuadre_usd": diff_bal,
+        },
     }
