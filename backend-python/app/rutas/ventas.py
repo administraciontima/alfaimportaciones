@@ -139,6 +139,13 @@ def evaluar_venta(
         )
 
     tasa_dia = obtener_tasa_vigente_bd(bd, fecha_op)
+    if tasa_dia is None and fecha_op < obtener_fecha_hoy():
+        tasa_dia = (
+            bd.query(TasaDiaria)
+            .filter(TasaDiaria.fecha <= fecha_op)
+            .order_by(TasaDiaria.fecha.desc())
+            .first()
+        )
     ultima_tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
 
     tasa_bcv = tasa_dia.tasa_bcv if tasa_dia else Decimal("0")
@@ -645,10 +652,16 @@ def simular_venta(
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     hoy = obtener_fecha_hoy()
+    fecha_op = datos.fecha or hoy
+    if fecha_op > hoy:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha de operación no puede ser futura.",
+        )
     calc = evaluar_venta(
         bd=bd,
         sucursal_id=datos.sucursal_id,
-        fecha_op=hoy,
+        fecha_op=fecha_op,
         items=datos.items,
         pagos=datos.pagos,
         recargo_especial=datos.recargo_especial,
@@ -692,6 +705,7 @@ def simular_venta(
         "tasa_bcv": float(calc["tasa_bcv"]),
         "tasa_usdt": float(calc["tasa_usdt"]),
         "recargo_porcentaje": float(calc["recargo_pct"]),
+        "fecha_aplicada": fecha_op.isoformat(),
         "estado": calc["estado"],
     }
 
@@ -731,7 +745,13 @@ def crear_venta(
     usuario_actual: Usuario = Depends(requerir_escritura_operativa),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
-    fecha_op = datos.fecha or obtener_fecha_hoy()
+    hoy = obtener_fecha_hoy()
+    fecha_op = datos.fecha or hoy
+    if fecha_op > hoy:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha de operación no puede ser futura.",
+        )
     verificar_mes_abierto(bd, fecha_op)
 
     from app.rutas.metodos_pago_pos import validar_pagos_contra_config_pos

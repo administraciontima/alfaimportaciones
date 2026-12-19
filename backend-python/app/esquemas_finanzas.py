@@ -32,6 +32,7 @@ class PagoVentaEntrada(BaseModel):
 
 class VentaSimularEntrada(BaseModel):
     sucursal_id: int
+    fecha: date | None = None
     items: list[ItemVentaEntrada] = Field(min_length=1)
     pagos: list[PagoVentaEntrada] = Field(default_factory=list)
     recargo_especial: Decimal | None = Field(default=None, ge=0, le=500)

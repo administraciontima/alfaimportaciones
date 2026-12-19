@@ -131,6 +131,14 @@ export default function PaginaNuevaVentaPOS() {
   const [error, setError] = useState<string | null>(null);
 
   const [sucursalId, setSucursalId] = useState("");
+  const hoyIso = useMemo(() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }, []);
+  const [fechaOperacion, setFechaOperacion] = useState<string>("");
   const [copiadoDatosIdx, setCopiadoDatosIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -680,6 +688,7 @@ export default function PaginaNuevaVentaPOS() {
           method: "POST",
           body: JSON.stringify({
             sucursal_id: Number(sucursalId),
+            fecha: fechaOperacion || null,
             items: carrito.map((c) => ({
               equipo_id: c.equipo_id ?? null,
               articulo_id: c.articulo_id ?? null,
@@ -700,7 +709,7 @@ export default function PaginaNuevaVentaPOS() {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [sucursalId, carrito, pagos]);
+  }, [sucursalId, carrito, pagos, fechaOperacion]);
 
   const equiposFiltrados = useMemo(() => {
     const q = busquedaEquipo.trim().toLowerCase();
@@ -1000,6 +1009,7 @@ export default function PaginaNuevaVentaPOS() {
         method: "POST",
         body: JSON.stringify({
           sucursal_id: Number(sucursalId),
+          fecha: fechaOperacion || null,
           cliente_id: clienteId ? Number(clienteId) : null,
           asesor_id: asesorId ? Number(asesorId) : null,
           tecnico_id: tecnicoId ? Number(tecnicoId) : null,
@@ -1054,6 +1064,7 @@ export default function PaginaNuevaVentaPOS() {
       setVentaCreada(creada);
       setPreNotaActiva(null);
       setMotivoCambioTienda("");
+      setFechaOperacion("");
       setCopiado(false);
       // Refrescar equipos disponibles de la sucursal para excluir seriales recién vendidos
       if (sucursalId) {
@@ -1442,6 +1453,30 @@ export default function PaginaNuevaVentaPOS() {
                   {preNotaActiva.observaciones_online && (
                     <p className="text-[11px] text-amber-800">Obs. online: {preNotaActiva.observaciones_online}</p>
                   )}
+                  {(() => {
+                    const m = preNotaActiva.codigo.match(/PN-(\d{4})(\d{2})(\d{2})-/);
+                    if (!m) return null;
+                    const fechaPn = `${m[1]}-${m[2]}-${m[3]}`;
+                    if (fechaPn >= hoyIso) return null;
+                    const activa = fechaOperacion === fechaPn;
+                    return (
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setFechaOperacion(activa ? "" : fechaPn)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                            activa
+                              ? "bg-[#003566] text-white border-[#003566]"
+                              : "bg-white text-amber-900 border-amber-400 hover:bg-amber-100"
+                          }`}
+                        >
+                          {activa
+                            ? `✓ Usando tasa histórica del ${fechaPn} (clic para volver a hoy)`
+                            : `Usar fecha y tasa de la Pre-Nota (${fechaPn})`}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {preNotaActiva.foto_cedula_firmada_url && (
@@ -1580,7 +1615,7 @@ export default function PaginaNuevaVentaPOS() {
               </div>
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Sucursal activa
@@ -1602,6 +1637,37 @@ export default function PaginaNuevaVentaPOS() {
                   </option>
                 ))}
               </select>
+            </div>
+            <div className="min-w-0">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Fecha / Tasa BCV
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  max={hoyIso}
+                  value={fechaOperacion || hoyIso}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFechaOperacion(!val || val === hoyIso ? "" : val);
+                  }}
+                  className={`w-full min-w-0 px-3 py-2 rounded-xl border text-sm bg-white ${
+                    fechaOperacion && fechaOperacion !== hoyIso
+                      ? "border-amber-400 bg-amber-50/70 font-bold text-amber-950"
+                      : "border-slate-300"
+                  }`}
+                />
+                {fechaOperacion && fechaOperacion !== hoyIso && (
+                  <button
+                    type="button"
+                    onClick={() => setFechaOperacion("")}
+                    title="Volver a fecha y tasa de hoy"
+                    className="px-2 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[11px] font-bold text-amber-900 shrink-0 cursor-pointer"
+                  >
+                    Hoy
+                  </button>
+                )}
+              </div>
             </div>
             <div className="min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1635,6 +1701,25 @@ export default function PaginaNuevaVentaPOS() {
               </select>
             </div>
           </div>
+
+          {fechaOperacion && fechaOperacion !== hoyIso && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <b>Modo Tasa Histórica activo:</b> Esta venta se registrará con fecha{" "}
+                <b>{fechaOperacion}</b> usando la tasa BCV/USDT vigente de ese día
+                {simulacion && simulacion.tasa_bcv > 0
+                  ? ` (BCV Bs ${simulacion.tasa_bcv.toFixed(2)}${simulacion.tasa_usdt ? ` · USDT Bs ${simulacion.tasa_usdt.toFixed(2)}` : ""})`
+                  : ""}.
+              </span>
+              <button
+                type="button"
+                onClick={() => setFechaOperacion("")}
+                className="text-[11px] font-bold underline text-amber-900 hover:text-amber-700 cursor-pointer"
+              >
+                Volver a tasa de hoy
+              </button>
+            </div>
+          )}
 
           {/* Planilla Delivery */}
           {entrega === "DELIVERY" && (
