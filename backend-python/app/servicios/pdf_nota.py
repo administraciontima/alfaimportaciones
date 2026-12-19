@@ -148,6 +148,45 @@ def _dibujar_encabezado(pdf: canvas.Canvas, ancho: float, alto: float, venta: Ve
     return alto - 1.15 * inch
 
 
+def _es_venta_anulada(venta: Venta) -> bool:
+    return (getattr(venta, "estado", "") or "").strip().upper() == "ANULADA"
+
+
+def _dibujar_sello_anulada(pdf: canvas.Canvas, ancho: float, alto: float, venta: Venta) -> None:
+    """Dibuja un sello rojo grande y diagonal 'ANULADA' sobre la página cuando la nota está anulada."""
+    if not _es_venta_anulada(venta):
+        return
+    pdf.saveState()
+    # Sello diagonal grande en el centro de la hoja
+    pdf.translate(ancho / 2.0, alto / 2.0)
+    pdf.rotate(36)
+    try:
+        pdf.setFillAlpha(0.24)
+        pdf.setStrokeAlpha(0.45)
+    except Exception:
+        pass
+    pdf.setStrokeColorRGB(0.80, 0.08, 0.08)
+    pdf.setLineWidth(5)
+    pdf.roundRect(-235, -62, 470, 124, 14, stroke=1, fill=0)
+
+    pdf.setFillColorRGB(0.82, 0.06, 0.06)
+    pdf.setFont("Helvetica-Bold", 82)
+    pdf.drawCentredString(0, -18, "ANULADA")
+
+    pdf.setFont("Helvetica-Bold", 15)
+    pdf.drawCentredString(0, -46, "DOCUMENTO SIN VALIDEZ · NOTA ANULADA")
+    pdf.restoreState()
+
+    # Insignia roja visible en la parte superior derecha
+    pdf.saveState()
+    pdf.setFillColorRGB(0.82, 0.06, 0.06)
+    pdf.roundRect(ancho - 2.25 * inch, alto - 1.12 * inch, 1.75 * inch, 0.24 * inch, 4, fill=1, stroke=0)
+    pdf.setFillColorRGB(1, 1, 1)
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawCentredString(ancho - 1.375 * inch, alto - 1.04 * inch, "NOTA ANULADA")
+    pdf.restoreState()
+
+
 def _parsear_datos_entrega(venta: Venta) -> dict[str, Any] | None:
     raw = getattr(venta, "datos_entrega_json", "") or ""
     if not raw.strip():
@@ -272,6 +311,7 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
     pdf.setFont("Helvetica", 8.2)
     for idx_det, det in enumerate(venta.detalles):
         if y < 1.2 * inch:
+            _dibujar_sello_anulada(pdf, ancho, alto, venta)
             pdf.showPage()
             pagina_actual += 1
             y = _dibujar_encabezado(pdf, ancho, alto, venta, pagina=pagina_actual)
@@ -359,6 +399,7 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
     if datos_entrega:
         y -= 6
         if y < 2.2 * inch:
+            _dibujar_sello_anulada(pdf, ancho, alto, venta)
             pdf.showPage()
             pagina_actual += 1
             y = _dibujar_encabezado(pdf, ancho, alto, venta, pagina=pagina_actual)
@@ -394,6 +435,7 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
 
     # Si no cabe en el espacio restante de la página actual, saltar limpiamente a nueva página y anclar al pie
     if y < y_inicio_pie + 12:
+        _dibujar_sello_anulada(pdf, ancho, alto, venta)
         pdf.showPage()
         pagina_actual += 1
         _dibujar_encabezado(pdf, ancho, alto, venta, pagina=pagina_actual)
@@ -534,6 +576,7 @@ def generar_pdf_nota_entrega(venta: Venta) -> bytes:
     pdf.drawCentredString(2.10 * inch, y_firma - 10, "Entregado por (Alfa Digital Store)")
     pdf.drawCentredString(ancho - 2.10 * inch, y_firma - 10, "Firma del Cliente")
 
+    _dibujar_sello_anulada(pdf, ancho, alto, venta)
     pdf.showPage()
     pdf.save()
     return buffer.getvalue()
