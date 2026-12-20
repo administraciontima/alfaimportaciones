@@ -1,0 +1,706 @@
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from app.base_datos import obtener_bd
+from app.modelos import RolUsuario, Sucursal, TasaDiaria, Usuario
+from app.modelos_cotizador import PrecioExpansion
+from app.modelos_logistica import (
+    Equipo,
+    EstadoEquipo,
+    StockComponentePonderado,
+    SubAlmacenGuaparo,
+)
+from app.rutas.tasas import obtener_fecha_hoy, obtener_tasa_vigente_bd
+from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
+
+enrutador = APIRouter(prefix="/api", tags=["Cotizador y Expansiones"])
+
+ROLES_COTIZADOR_PERMITIDOS = {
+    RolUsuario.ASESORA.value,
+    RolUsuario.ENCARGADO_TIENDA.value,
+    RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.ADMINISTRACION.value,
+    RolUsuario.DIRECCION.value,
+    "ASESOR",
+    "ASESOR_ONLINE",
+    "ADMIN",
+    "DIRECTOR",
+}
+
+SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
+    # RAM
+    {
+        "codigo": "RAM-DDR3-4G-ADD",
+        "tipo": "RAM",
+        "modalidad": "ADICIONAL",
+        "etiqueta": "+4GB RAM DDR3 Adicional",
+        "descripcion": "Instalación de módulo adicional de 4GB DDR3 en laptop compatible.",
+        "sku_componente_requerido": "RAM-DDR3-4G",
+        "precio_venta_usd": Decimal("15.00"),
+        "orden_visual": 10,
+    },
+    {
+        "codigo": "RAM-DDR3-8G-ADD",
+        "tipo": "RAM",
+        "modalidad": "ADICIONAL",
+        "etiqueta": "+8GB RAM DDR3 Adicional",
+        "descripcion": "Instalación de módulo adicional de 8GB DDR3 en laptop compatible.",
+        "sku_componente_requerido": "RAM-DDR3-8G",
+        "precio_venta_usd": Decimal("25.00"),
+        "orden_visual": 20,
+    },
+    {
+        "codigo": "RAM-DDR4-4G-ADD",
+        "tipo": "RAM",
+        "modalidad": "ADICIONAL",
+        "etiqueta": "+4GB RAM DDR4 Adicional",
+        "descripcion": "Instalación de módulo adicional de 4GB DDR4.",
+        "sku_componente_requerido": "RAM-DDR4-4G",
+        "precio_venta_usd": Decimal("20.00"),
+        "orden_visual": 30,
+    },
+    {
+        "codigo": "RAM-DDR4-8G-ADD",
+        "tipo": "RAM",
+        "modalidad": "ADICIONAL",
+        "etiqueta": "+8GB RAM DDR4 Adicional",
+        "descripcion": "Ampliación con módulo adicional de 8GB DDR4 (ej. 8GB → 16GB).",
+        "sku_componente_requerido": "RAM-DDR4-8G",
+        "precio_venta_usd": Decimal("40.00"),
+        "orden_visual": 40,
+    },
+    {
+        "codigo": "RAM-DDR4-16G-CHG",
+        "tipo": "RAM",
+        "modalidad": "CAMBIO",
+        "etiqueta": "Cambio a 16GB RAM DDR4",
+        "descripcion": "Reemplazo a módulo único de 16GB DDR4 para equipos de 1 solo slot.",
+        "sku_componente_requerido": "RAM-DDR4-16G",
+        "precio_venta_usd": Decimal("75.00"),
+        "orden_visual": 50,
+    },
+    # DISCO
+    {
+        "codigo": "SSD-128-256-CHG",
+        "tipo": "DISCO",
+        "modalidad": "CAMBIO",
+        "etiqueta": "Cambio SSD 128GB → 256GB",
+        "descripcion": "Reemplazo de unidad 128GB por SSD de 256GB con migración/sistema.",
+        "sku_componente_requerido": "SSD-256-ALL",
+        "precio_venta_usd": Decimal("25.00"),
+        "orden_visual": 60,
+    },
+    {
+        "codigo": "SSD-256-512-CHG",
+        "tipo": "DISCO",
+        "modalidad": "CAMBIO",
+        "etiqueta": "Cambio SSD 256GB → 512GB",
+        "descripcion": "Reemplazo de unidad 256GB por SSD de 512GB con sistema instalado.",
+        "sku_componente_requerido": "SSD-512-ALL",
+        "precio_venta_usd": Decimal("45.00"),
+        "orden_visual": 70,
+    },
+    {
+        "codigo": "SSD-256-1TB-CHG",
+        "tipo": "DISCO",
+        "modalidad": "CAMBIO",
+        "etiqueta": "Cambio SSD 256GB → 1TB",
+        "descripcion": "Reemplazo de unidad 256GB por SSD de 1TB de alta capacidad.",
+        "sku_componente_requerido": "SSD-1TB-ALL",
+        "precio_venta_usd": Decimal("95.00"),
+        "orden_visual": 80,
+    },
+    {
+        "codigo": "SSD-256-ADD",
+        "tipo": "DISCO",
+        "modalidad": "ADICIONAL",
+        "etiqueta": "Agregar 2do Disco SSD 256GB",
+        "descripcion": "Instalación de segunda unidad SSD de 256GB (sin retirar el disco base).",
+        "sku_componente_requerido": "SSD-256-ALL",
+        "precio_venta_usd": Decimal("45.00"),
+        "orden_visual": 90,
+    },
+    {
+        "codigo": "SSD-512-ADD",
+        "tipo": "DISCO",
+        "modalidad": "ADICIONAL",
+        "etiqueta": "Agregar 2do Disco SSD 512GB",
+        "descripcion": "Instalación de segunda unidad SSD de 512GB (sin retirar el disco base).",
+        "sku_componente_requerido": "SSD-512-ALL",
+        "precio_venta_usd": Decimal("75.00"),
+        "orden_visual": 100,
+    },
+]
+
+ALIAS_FAMILIA_SKU: dict[str, tuple[str, ...]] = {
+    "SSD-256-ALL": ("SSD-256-ALL", "SSD-256-NVME", "SSD-256-M2SATA", "SSD-256-SATA25", "SSD-256-MSATA"),
+    "SSD-512-ALL": ("SSD-512-ALL", "SSD-512-NVME", "SSD-512-M2SATA", "SSD-512-SATA25"),
+    "SSD-1TB-ALL": ("SSD-1TB-ALL", "SSD-1TB-NVME", "SSD-1TB-M2SATA", "SSD-1TB-SATA25"),
+    "SSD-128-ALL": ("SSD-128-ALL", "SSD-128-M2", "SSD-128-SATA25"),
+}
+
+
+def _q2(val: Decimal | float | int | None) -> Decimal:
+    return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def ejecutar_semilla_precios_expansion(bd: Session) -> int:
+    """Inserta de forma idempotente el tabulador inicial de precios de expansión."""
+    existentes = {
+        r[0].upper()
+        for r in bd.query(PrecioExpansion.codigo).all()
+        if r[0]
+    }
+    creados = 0
+    for item in SEMILLA_PRECIOS_EXPANSION:
+        if item["codigo"].upper() in existentes:
+            continue
+        bd.add(PrecioExpansion(**item, activo=True))
+        creados += 1
+    if creados > 0:
+        bd.commit()
+    return creados
+
+
+def _resolver_almacen_guaparo_id(bd: Session) -> int | None:
+    suc = (
+        bd.query(Sucursal)
+        .filter(Sucursal.nombre.ilike("%Guaparo%"))
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
+    if suc is not None:
+        return suc.id
+    suc_alt = (
+        bd.query(Sucursal)
+        .filter(Sucursal.nombre.ilike("%Almac%"))
+        .order_by(Sucursal.id.asc())
+        .first()
+    )
+    return suc_alt.id if suc_alt is not None else None
+
+
+def _consultar_stock_y_costo_alm01(
+    bd: Session,
+    sku_requerido: str,
+    almacen_id: int | None,
+) -> tuple[int, Decimal]:
+    """
+    Consulta stock sano (1.1.05.01, excluyendo dañados) en ALM-01 Componentes
+    y su costo promedio ponderado para el SKU (o familia compatible).
+    """
+    sku_norm = (sku_requerido or "").strip().upper()
+    skus_buscar = ALIAS_FAMILIA_SKU.get(sku_norm, (sku_norm,))
+
+    q = bd.query(StockComponentePonderado).filter(
+        func.upper(StockComponentePonderado.sku).in_(skus_buscar),
+        StockComponentePonderado.cantidad > 0,
+    )
+    if almacen_id is not None:
+        q = q.filter(StockComponentePonderado.sucursal_id == almacen_id)
+
+    filas = q.all()
+    if not filas:
+        return 0, Decimal("0.00")
+
+    total_qty = sum(int(f.cantidad or 0) for f in filas)
+    total_val = sum(
+        Decimal(str(f.costo_promedio_usd or 0)) * int(f.cantidad or 0)
+        for f in filas
+    )
+    costo_prom = (total_val / total_qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if total_qty > 0 else Decimal("0.00")
+    return total_qty, costo_prom
+
+
+def _nombre_corto_sede(nombre: str) -> str:
+    n = (nombre or "").strip()
+    u = n.upper()
+    if "T38" in u or "ALFA" in u:
+        return "Local T38"
+    if "V30" in u or "INFOT" in u:
+        return "Local V30-V31"
+    if "GUAPARO" in u or "ALMAC" in u:
+        return "Guaparo Listo"
+    return n or "Sede"
+
+
+def _normalizar_ram_equipo(eq: Equipo) -> str:
+    if getattr(eq, "ram_gb", None):
+        return f"{int(eq.ram_gb)}GB"
+    txt = (getattr(eq, "ram_detectada", "") or "").strip()
+    if txt:
+        return txt.upper()
+    return "N/D"
+
+
+def _normalizar_disco_equipo(eq: Equipo) -> str:
+    if getattr(eq, "ssd_gb", None):
+        gb = int(eq.ssd_gb)
+        return "1TB SSD" if gb >= 1000 else f"{gb}GB SSD"
+    txt = (getattr(eq, "disco_detectado", "") or "").strip()
+    if txt:
+        return txt.upper()
+    return "N/D"
+
+
+def _verificar_acceso_cotizador(usuario: Usuario) -> None:
+    if (usuario.rol or "").upper() not in ROLES_COTIZADOR_PERMITIDOS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permisos para acceder al Cotizador de Stock.",
+        )
+
+
+# ==============================================================================
+# 1. ENDPOINTS COMERCIALES (BLINDADOS: JAMÁS EXPONEN COSTOS NI MÁRGENES)
+# ==============================================================================
+
+
+@enrutador.get("/ventas/cotizador/modelos-disponibles")
+def listar_modelos_disponibles_cotizador(
+    q: str | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    ram: str | None = Query(default=None),
+    disco: str | None = Query(default=None),
+    precio_min: Decimal | None = Query(default=None, ge=0),
+    precio_max: Decimal | None = Query(default=None, ge=0),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    _verificar_acceso_cotizador(usuario_actual)
+
+    almacen_id = _resolver_almacen_guaparo_id(bd)
+    consulta = (
+        bd.query(Equipo)
+        .options(joinedload(Equipo.ubicacion))
+        .filter(Equipo.estado.in_([EstadoEquipo.LISTO.value, "DISPONIBLE"]))
+    )
+    if sucursal_id is not None:
+        consulta = consulta.filter(Equipo.ubicacion_id == sucursal_id)
+
+    equipos = consulta.all()
+    q_norm = (q or "").strip().lower()
+    ram_norm = (ram or "").strip().lower()
+    disco_norm = (disco or "").strip().lower()
+
+    agrupados: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
+    sedes_vistas: dict[int, str] = {}
+
+    for eq in equipos:
+        # En ALM-01 Guaparo, solo considerar Producto Terminado (no preparación/incidencias/cementerio)
+        if almacen_id is not None and eq.ubicacion_id == almacen_id:
+            sub = (getattr(eq, "sub_almacen", None) or "").strip().upper()
+            if sub and sub != SubAlmacenGuaparo.PRODUCTO_TERMINADO.value:
+                continue
+
+        marca = (eq.marca or "").strip().upper() or "GENÉRICO"
+        modelo = (eq.modelo or "").strip().upper() or "SIN MODELO"
+        cpu = (eq.procesador or "").strip() or "N/D"
+        ram_txt = _normalizar_ram_equipo(eq)
+        disco_txt = _normalizar_disco_equipo(eq)
+        precio_usd = _q2(eq.precio_promo_usd)
+
+        if q_norm:
+            haystack = f"{marca} {modelo} {cpu} {ram_txt} {disco_txt} {eq.configuracion or ''}".lower()
+            if q_norm not in haystack:
+                continue
+        if ram_norm and ram_norm not in ram_txt.lower():
+            continue
+        if disco_norm and disco_norm not in disco_txt.lower():
+            continue
+        if precio_min is not None and precio_usd < precio_min:
+            continue
+        if precio_max is not None and precio_usd > precio_max:
+            continue
+
+        clave = (marca, modelo, cpu.upper(), ram_txt, disco_txt, f"{precio_usd:.2f}")
+        if clave not in agrupados:
+            agrupados[clave] = {
+                "marca": marca,
+                "modelo": modelo,
+                "cpu": cpu,
+                "ram": ram_txt,
+                "disco": disco_txt,
+                "configuracion": f"{cpu} · {ram_txt} RAM · {disco_txt}",
+                "precio_contado_usd": float(precio_usd),
+                "stock_total": 0,
+                "_sedes": {},
+            }
+
+        g = agrupados[clave]
+        g["stock_total"] += 1
+        sid = eq.ubicacion_id or 0
+        snombre = eq.ubicacion.nombre if eq.ubicacion else "Sin Sede"
+        if sid:
+            sedes_vistas[sid] = snombre
+        if sid not in g["_sedes"]:
+            g["_sedes"][sid] = {
+                "sucursal_id": sid,
+                "sucursal_nombre": snombre,
+                "nombre_corto": _nombre_corto_sede(snombre),
+                "cantidad": 0,
+            }
+        g["_sedes"][sid]["cantidad"] += 1
+
+    resultados: list[dict[str, Any]] = []
+    for idx, g in enumerate(
+        sorted(agrupados.values(), key=lambda x: (-x["stock_total"], x["precio_contado_usd"], x["marca"], x["modelo"])),
+        start=1,
+    ):
+        sedes_lista = sorted(g["_sedes"].values(), key=lambda s: -s["cantidad"])
+        # Sugerir preferiblemente una tienda (Local T38 o Local V30-V31) si tiene stock
+        tiendas_con_stock = [
+            s for s in sedes_lista
+            if almacen_id is None or s["sucursal_id"] != almacen_id
+        ]
+        sugerida = tiendas_con_stock[0] if tiendas_con_stock else (sedes_lista[0] if sedes_lista else None)
+        resultados.append(
+            {
+                "grupo_id": idx,
+                "marca": g["marca"],
+                "modelo": g["modelo"],
+                "cpu": g["cpu"],
+                "ram": g["ram"],
+                "disco": g["disco"],
+                "configuracion": g["configuracion"],
+                "precio_contado_usd": g["precio_contado_usd"],
+                "stock_total": g["stock_total"],
+                "stock_por_sede": sedes_lista,
+                "sucursal_sugerida_id": sugerida["sucursal_id"] if sugerida else None,
+                "sucursal_sugerida_nombre": sugerida["sucursal_nombre"] if sugerida else None,
+            }
+        )
+
+    return {
+        "total_modelos": len(resultados),
+        "total_unidades": sum(r["stock_total"] for r in resultados),
+        "modelos": resultados,
+    }
+
+
+@enrutador.get("/ventas/cotizador/expansiones")
+def listar_expansiones_cotizador(
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    _verificar_acceso_cotizador(usuario_actual)
+    ejecutar_semilla_precios_expansion(bd)
+
+    almacen_id = _resolver_almacen_guaparo_id(bd)
+    filas = (
+        bd.query(PrecioExpansion)
+        .filter(PrecioExpansion.activo.is_(True))
+        .order_by(PrecioExpansion.orden_visual.asc(), PrecioExpansion.id.asc())
+        .all()
+    )
+
+    ram_items: list[dict[str, Any]] = []
+    disco_items: list[dict[str, Any]] = []
+
+    for f in filas:
+        stock_alm01, _costo_oculto = _consultar_stock_y_costo_alm01(
+            bd, f.sku_componente_requerido, almacen_id
+        )
+        if stock_alm01 <= 0:
+            estado_stock = "SIN_STOCK"
+            disponible = False
+        elif stock_alm01 <= 3:
+            estado_stock = "STOCK_BAJO"
+            disponible = True
+        else:
+            estado_stock = "EN_STOCK"
+            disponible = True
+
+        # Respuesta estrictamente saneada: SIN costos ni márgenes
+        item_pub = {
+            "id": f.id,
+            "codigo": f.codigo,
+            "tipo": f.tipo,
+            "modalidad": f.modalidad,
+            "etiqueta": f.etiqueta,
+            "descripcion": f.descripcion,
+            "sku_componente_requerido": f.sku_componente_requerido,
+            "precio_venta_usd": float(_q2(f.precio_venta_usd)),
+            "disponible": disponible,
+            "estado_stock": estado_stock,
+            "orden_visual": f.orden_visual,
+        }
+        if f.tipo.upper() == "RAM":
+            ram_items.append(item_pub)
+        else:
+            disco_items.append(item_pub)
+
+    return {"ram": ram_items, "disco": disco_items}
+
+
+class CotizadorCalcularEntrada(BaseModel):
+    precio_base_usd: Decimal = Field(ge=0)
+    expansion_ram_id: int | None = None
+    expansion_ssd_id: int | None = None
+    incluir_cashea: bool = False
+
+
+@enrutador.post("/ventas/cotizador/calcular")
+def calcular_cotizacion_expansion(
+    datos: CotizadorCalcularEntrada,
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    _verificar_acceso_cotizador(usuario_actual)
+
+    precio_base = _q2(datos.precio_base_usd)
+    precio_ram = Decimal("0.00")
+    precio_ssd = Decimal("0.00")
+    etiqueta_ram: str | None = None
+    etiqueta_ssd: str | None = None
+
+    if datos.expansion_ram_id is not None:
+        exp_ram = (
+            bd.query(PrecioExpansion)
+            .filter(
+                PrecioExpansion.id == datos.expansion_ram_id,
+                PrecioExpansion.tipo == "RAM",
+                PrecioExpansion.activo.is_(True),
+            )
+            .first()
+        )
+        if exp_ram is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Expansión de RAM no encontrada o inactiva.",
+            )
+        precio_ram = _q2(exp_ram.precio_venta_usd)
+        etiqueta_ram = exp_ram.etiqueta
+
+    if datos.expansion_ssd_id is not None:
+        exp_ssd = (
+            bd.query(PrecioExpansion)
+            .filter(
+                PrecioExpansion.id == datos.expansion_ssd_id,
+                PrecioExpansion.tipo == "DISCO",
+                PrecioExpansion.activo.is_(True),
+            )
+            .first()
+        )
+        if exp_ssd is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Expansión de Disco (SSD) no encontrada o inactiva.",
+            )
+        precio_ssd = _q2(exp_ssd.precio_venta_usd)
+        etiqueta_ssd = exp_ssd.etiqueta
+
+    total_contado = _q2(precio_base + precio_ram + precio_ssd)
+
+    hoy = obtener_fecha_hoy()
+    tasa = obtener_tasa_vigente_bd(bd, hoy)
+    if tasa is None:
+        tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
+
+    tasa_bcv = Decimal(str(tasa.tasa_bcv)) if (tasa and tasa.tasa_bcv) else Decimal("0.00")
+    porcentaje_recargo = (
+        Decimal(str(tasa.recargo_porcentaje))
+        if (tasa and tasa.recargo_porcentaje is not None)
+        else Decimal("30.00")
+    )
+
+    factor_recargo = Decimal("1") + (porcentaje_recargo / Decimal("100"))
+    precio_total_usd_bcv = _q2(total_contado * factor_recargo)
+    precio_total_bs_ref = _q2(precio_total_usd_bcv * tasa_bcv) if tasa_bcv > 0 else Decimal("0.00")
+
+    cashea_ref = None
+    if datos.incluir_cashea:
+        inicial_pct = Decimal("40")
+        inicial_usd = _q2(precio_total_usd_bcv * (inicial_pct / Decimal("100")))
+        financiado_usd = _q2(precio_total_usd_bcv - inicial_usd)
+        cuota_usd = _q2(financiado_usd / Decimal("3"))
+        inicial_bs = _q2(inicial_usd * tasa_bcv) if tasa_bcv > 0 else Decimal("0.00")
+        cashea_ref = {
+            "precio_regular_usd": float(precio_total_usd_bcv),
+            "inicial_pct": float(inicial_pct),
+            "inicial_usd": float(inicial_usd),
+            "inicial_bs": float(inicial_bs),
+            "financiado_usd": float(financiado_usd),
+            "cuotas": 3,
+            "monto_cuota_usd": float(cuota_usd),
+        }
+
+    return {
+        "precio_base_usd": float(precio_base),
+        "precio_expansion_ram_usd": float(precio_ram),
+        "precio_expansion_ssd_usd": float(precio_ssd),
+        "etiqueta_expansion_ram": etiqueta_ram,
+        "etiqueta_expansion_ssd": etiqueta_ssd,
+        "precio_total_contado_usd": float(total_contado),
+        "tasa_bcv": float(tasa_bcv),
+        "porcentaje_recargo": float(porcentaje_recargo),
+        "precio_total_usd_bcv": float(precio_total_usd_bcv),
+        "precio_total_bs_ref": float(precio_total_bs_ref),
+        "cashea": cashea_ref,
+    }
+
+
+# ==============================================================================
+# 2. GESTIÓN ADMINISTRATIVA DEL TABULADOR (SOLO ADMIN Y DIRECTOR)
+# ==============================================================================
+
+
+class PrecioExpansionCrearEntrada(BaseModel):
+    codigo: str = Field(min_length=2, max_length=60)
+    tipo: Literal["RAM", "DISCO"]
+    modalidad: Literal["ADICIONAL", "CAMBIO"]
+    etiqueta: str = Field(min_length=2, max_length=160)
+    descripcion: str = Field(default="", max_length=300)
+    sku_componente_requerido: str = Field(min_length=2, max_length=60)
+    precio_venta_usd: Decimal = Field(ge=0)
+    activo: bool = True
+    orden_visual: int = Field(default=100, ge=0, le=9999)
+
+
+class PrecioExpansionActualizarEntrada(BaseModel):
+    tipo: Literal["RAM", "DISCO"] | None = None
+    modalidad: Literal["ADICIONAL", "CAMBIO"] | None = None
+    etiqueta: str | None = Field(default=None, min_length=2, max_length=160)
+    descripcion: str | None = Field(default=None, max_length=300)
+    sku_componente_requerido: str | None = Field(default=None, min_length=2, max_length=60)
+    precio_venta_usd: Decimal | None = Field(default=None, ge=0)
+    activo: bool | None = None
+    orden_visual: int | None = Field(default=None, ge=0, le=9999)
+
+
+def _serializar_expansion_admin(
+    bd: Session,
+    item: PrecioExpansion,
+    almacen_id: int | None,
+) -> dict[str, Any]:
+    stock_alm01, costo_prom = _consultar_stock_y_costo_alm01(
+        bd, item.sku_componente_requerido, almacen_id
+    )
+    precio = _q2(item.precio_venta_usd)
+    margen_usd = _q2(precio - costo_prom) if costo_prom > 0 else precio
+    margen_pct = (
+        float(((precio - costo_prom) / precio * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        if precio > 0 and costo_prom > 0
+        else None
+    )
+    return {
+        "id": item.id,
+        "codigo": item.codigo,
+        "tipo": item.tipo,
+        "modalidad": item.modalidad,
+        "etiqueta": item.etiqueta,
+        "descripcion": item.descripcion,
+        "sku_componente_requerido": item.sku_componente_requerido,
+        "precio_venta_usd": float(precio),
+        "costo_promedio_ponderado_usd": float(costo_prom),
+        "stock_alm01": stock_alm01,
+        "margen_usd": float(margen_usd),
+        "margen_pct": margen_pct,
+        "activo": item.activo,
+        "orden_visual": item.orden_visual,
+        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+    }
+
+
+@enrutador.get("/admin/precios-expansion")
+def listar_precios_expansion_admin(
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> list[dict[str, Any]]:
+    ejecutar_semilla_precios_expansion(bd)
+    almacen_id = _resolver_almacen_guaparo_id(bd)
+    filas = (
+        bd.query(PrecioExpansion)
+        .order_by(PrecioExpansion.orden_visual.asc(), PrecioExpansion.id.asc())
+        .all()
+    )
+    return [_serializar_expansion_admin(bd, f, almacen_id) for f in filas]
+
+
+@enrutador.post("/admin/precios-expansion", status_code=status.HTTP_201_CREATED)
+def crear_precio_expansion_admin(
+    datos: PrecioExpansionCrearEntrada,
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    cod = datos.codigo.strip().upper()
+    if bd.query(PrecioExpansion).filter(func.upper(PrecioExpansion.codigo) == cod).first() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Ya existe una expansión con el código '{cod}'.",
+        )
+    nuevo = PrecioExpansion(
+        codigo=cod,
+        tipo=datos.tipo,
+        modalidad=datos.modalidad,
+        etiqueta=datos.etiqueta.strip(),
+        descripcion=datos.descripcion.strip(),
+        sku_componente_requerido=datos.sku_componente_requerido.strip().upper(),
+        precio_venta_usd=_q2(datos.precio_venta_usd),
+        activo=datos.activo,
+        orden_visual=datos.orden_visual,
+        updated_at=datetime.utcnow(),
+    )
+    bd.add(nuevo)
+    bd.commit()
+    bd.refresh(nuevo)
+    almacen_id = _resolver_almacen_guaparo_id(bd)
+    return _serializar_expansion_admin(bd, nuevo, almacen_id)
+
+
+@enrutador.put("/admin/precios-expansion/{item_id}")
+def actualizar_precio_expansion_admin(
+    item_id: int,
+    datos: PrecioExpansionActualizarEntrada,
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    item = bd.query(PrecioExpansion).filter(PrecioExpansion.id == item_id).first()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Opción de expansión no encontrada.")
+
+    if datos.tipo is not None:
+        item.tipo = datos.tipo
+    if datos.modalidad is not None:
+        item.modalidad = datos.modalidad
+    if datos.etiqueta is not None:
+        item.etiqueta = datos.etiqueta.strip()
+    if datos.descripcion is not None:
+        item.descripcion = datos.descripcion.strip()
+    if datos.sku_componente_requerido is not None:
+        item.sku_componente_requerido = datos.sku_componente_requerido.strip().upper()
+    if datos.precio_venta_usd is not None:
+        item.precio_venta_usd = _q2(datos.precio_venta_usd)
+    if datos.activo is not None:
+        item.activo = datos.activo
+    if datos.orden_visual is not None:
+        item.orden_visual = datos.orden_visual
+    item.updated_at = datetime.utcnow()
+
+    bd.commit()
+    bd.refresh(item)
+    almacen_id = _resolver_almacen_guaparo_id(bd)
+    return _serializar_expansion_admin(bd, item, almacen_id)
+
+
+@enrutador.delete("/admin/precios-expansion/{item_id}")
+def eliminar_precio_expansion_admin(
+    item_id: int,
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    item = bd.query(PrecioExpansion).filter(PrecioExpansion.id == item_id).first()
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Opción de expansión no encontrada.")
+    bd.delete(item)
+    bd.commit()
+    return {"ok": True, "id": item_id}

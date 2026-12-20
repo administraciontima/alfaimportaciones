@@ -16,6 +16,7 @@ from app import modelos_finanzas as _modelos_finanzas  # noqa: F401
 from app import modelos_logistica as _modelos_logistica  # noqa: F401
 from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_prenotas as _modelos_prenotas  # noqa: F401
+from app import modelos_cotizador as _modelos_cotizador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
 from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, prenotas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, subalmacenes, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
 from app.semilla import ejecutar_semilla
@@ -741,6 +742,12 @@ async def ciclo_vida(_app: FastAPI) -> AsyncIterator[None]:
                     )
             except Exception:
                 pass
+        try:
+            from app.rutas.cotizador_expansiones import ejecutar_semilla_precios_expansion
+
+            ejecutar_semilla_precios_expansion(bd)
+        except Exception:
+            bd.rollback()
     finally:
         bd.close()
     yield
@@ -911,6 +918,8 @@ app.include_router(subalmacenes.enrutador)
 from app.rutas import almacen_control
 app.include_router(almacen_control.enrutador)
 app.include_router(prenotas.enrutador)
+from app.rutas import cotizador_expansiones
+app.include_router(cotizador_expansiones.enrutador)
 app.include_router(ventas_vivo.enrutador)
 app.include_router(lider_ventas.enrutador)
 app.include_router(ventas.enrutador)

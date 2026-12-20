@@ -329,6 +329,22 @@ export default function PaginaPreNotasVenta() {
   const [recargoPct, setRecargoPct] = useState<number>(0);
   const [observaciones, setObservaciones] = useState("");
   const [fotoFile, setFotoFile] = useState<File | null>(null);
+
+  // Pre-carga desde el Cotizador de Stock (?nueva=1&modelo=...&precio=...&sucursal_id=...&obs=...)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("nueva") !== "1") return;
+    const mod = sp.get("modelo");
+    const prec = sp.get("precio");
+    const sucId = sp.get("sucursal_id");
+    const obs = sp.get("obs");
+    if (mod) setModeloOfrecido(mod);
+    if (prec) setPrecioOfrecido(prec);
+    if (sucId && Number(sucId) > 0) setSucursalDestinoId(Number(sucId));
+    if (obs) setObservaciones(obs);
+    setVista("MIAS");
+  }, []);
   const [fotoPreview, setFotoPreview] = useState<string | null>(null);
   const [compFile, setCompFile] = useState<File | null>(null);
   const [compPreview, setCompPreview] = useState<string | null>(null);

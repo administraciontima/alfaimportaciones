@@ -345,6 +345,18 @@ export default function DisenoDashboard({
           visible: tieneMod("pre_notas", true),
         },
         {
+          href: "/dashboard/ventas/cotizador",
+          etiqueta: "Cotizador y Stock",
+          icono: <ClipboardList className="w-4 h-4 shrink-0" />,
+          visible:
+            tieneMod("pre_notas", false) ||
+            tieneMod("cotizaciones", false) ||
+            tieneMod("ventas_pos", false) ||
+            tieneMod("catalogo_precios", false) ||
+            esAdmin ||
+            esDirector,
+        },
+        {
           href: "/dashboard/cotizaciones",
           etiqueta: "Cotizaciones",
           icono: <ClipboardList className="w-4 h-4 shrink-0" />,

@@ -25,6 +25,7 @@ import ModalCargaMasiva, {
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
 import PanelNominaPagoRapido from "@/components/PanelNominaPagoRapido";
+import PanelPreciosExpansion from "@/components/PanelPreciosExpansion";
 import PanelVueltosBs from "@/components/PanelVueltosBs";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
 import { usarSesion } from "@/contexto/SesionContexto";
@@ -47,6 +48,7 @@ type TabAdmin =
   | "nomina"
   | "conciliacion"
   | "activos"
+  | "expansiones"
   | "auditoria";
 
 const URL_BASE_API =
@@ -514,6 +516,7 @@ export default function PaginaAdministracionFinanzas() {
     { id: "nomina", label: "Nómina y Parafiscales", icono: <Users className="h-4 w-4" /> },
     { id: "conciliacion", label: "Tesorería y Conciliación", icono: <Wallet className="h-4 w-4" /> },
     { id: "activos", label: "Activos Fijos y Contratos", icono: <Building2 className="h-4 w-4" /> },
+    { id: "expansiones", label: "Precios de Expansiones (RAM / SSD)", icono: <BarChart3 className="h-4 w-4" /> },
     { id: "auditoria", label: "Auditoría", icono: <ShieldCheck className="h-4 w-4" /> },
   ];
 
@@ -1278,6 +1281,9 @@ export default function PaginaAdministracionFinanzas() {
               </div>
             </div>
           )}
+
+          {/* TAB: PRECIOS DE EXPANSIONES (RAM / SSD) */}
+          {tab === "expansiones" && <PanelPreciosExpansion />}
 
           {/* TAB 7: AUDITORÍA INMUTABLE */}
           {tab === "auditoria" && (

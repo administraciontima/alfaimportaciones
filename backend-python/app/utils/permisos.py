@@ -614,6 +614,7 @@ RUTAS_API_A_PERMISO: tuple[tuple[str, str | tuple[str, ...]], ...] = (
     ("/api/admin/cxp", "gastos"),
     ("/api/admin/auditoria", "auditoria"),
     ("/api/admin/respaldo", "auditoria"),
+    ("/api/admin/precios-expansion", ("panel_direccion", "gastos", "inventario_equipos")),
     ("/api/admin/reset-apertura", "apertura_saldos"),
     ("/api/tabulador-precios", ("inventario_equipos", "panel_direccion")),
     ("/api/pre-notas/activas-pos", ("pre_notas", "ventas_pos")),
@@ -639,6 +640,8 @@ def resolver_claves_modulo_api(ruta: str, metodo: str = "GET") -> tuple[str, ...
     if ruta_l.startswith("/api/ventas/") and ruta_l.endswith("/anular"):
         return ("anular_operaciones",)
     if ruta_l.startswith("/api/ventas/") and ruta_l.endswith("/corregir"):
+        return None
+    if ruta_l.startswith("/api/ventas/cotizador"):
         return None
 
     # Consultas GET compartidas (dropdowns / topbar): no bloquear por módulo
