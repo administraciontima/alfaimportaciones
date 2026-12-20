@@ -10,6 +10,7 @@ import {
   Save,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 
@@ -20,24 +21,26 @@ interface ExpansionAdmin {
   modalidad: "ADICIONAL" | "CAMBIO";
   etiqueta: string;
   descripcion: string;
-  sku_componente_requerido: string;
+  sku_componente_referencia?: string | null;
+  sku_componente_requerido?: string;
   precio_venta_usd: number;
-  costo_promedio_ponderado_usd: number;
+  costo_promedio_ponderado_usd?: number;
   stock_alm01: number;
-  margen_usd: number;
-  margen_pct: number | null;
+  margen_usd?: number;
+  margen_pct?: number | null;
   activo: boolean;
   orden_visual: number;
 }
 
 export default function PanelPreciosExpansion() {
   const [items, setItems] = useState<ExpansionAdmin[]>([]);
+  const [preciosInline, setPreciosInline] = useState<Record<number, string>>({});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
 
-  // Edición rápida en modal
+  // Modal crear/editar
   const [modalAbierto, setModalAbierto] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [codigo, setCodigo] = useState("");
@@ -45,7 +48,7 @@ export default function PanelPreciosExpansion() {
   const [modalidad, setModalidad] = useState<"ADICIONAL" | "CAMBIO">("ADICIONAL");
   const [etiqueta, setEtiqueta] = useState("");
   const [descripcion, setDescripcion] = useState("");
-  const [skuReq, setSkuReq] = useState("");
+  const [skuRef, setSkuRef] = useState("");
   const [precioVenta, setPrecioVenta] = useState("");
   const [ordenVisual, setOrdenVisual] = useState("100");
   const [activo, setActivo] = useState(true);
@@ -55,12 +58,18 @@ export default function PanelPreciosExpansion() {
     setError(null);
     try {
       const lista = await solicitarApi<ExpansionAdmin[]>("/api/admin/precios-expansion");
-      setItems(Array.isArray(lista) ? lista : []);
+      const arr = Array.isArray(lista) ? lista : [];
+      setItems(arr);
+      const mapa: Record<number, string> = {};
+      for (const it of arr) {
+        mapa[it.id] = Number(it.precio_venta_usd || 0).toFixed(2);
+      }
+      setPreciosInline(mapa);
     } catch (err) {
       setError(
         err instanceof ErrorApi
           ? err.message
-          : "No se pudo cargar el tabulador de expansiones."
+          : "No se pudo cargar la Tabla de Precios de Expansión."
       );
     } finally {
       setCargando(false);
@@ -71,6 +80,8 @@ export default function PanelPreciosExpansion() {
     void cargar();
   }, [cargar]);
 
+  const mostrarCostos = items.some((i) => i.costo_promedio_ponderado_usd !== undefined);
+
   const abrirCrear = () => {
     setEditId(null);
     setCodigo("");
@@ -78,8 +89,8 @@ export default function PanelPreciosExpansion() {
     setModalidad("ADICIONAL");
     setEtiqueta("");
     setDescripcion("");
-    setSkuReq("RAM-DDR4-8G");
-    setPrecioVenta("40.00");
+    setSkuRef("");
+    setPrecioVenta("0.00");
     setOrdenVisual("110");
     setActivo(true);
     setModalAbierto(true);
@@ -92,7 +103,7 @@ export default function PanelPreciosExpansion() {
     setModalidad(it.modalidad);
     setEtiqueta(it.etiqueta);
     setDescripcion(it.descripcion);
-    setSkuReq(it.sku_componente_requerido);
+    setSkuRef(it.sku_componente_referencia || it.sku_componente_requerido || "");
     setPrecioVenta(it.precio_venta_usd.toFixed(2));
     setOrdenVisual(String(it.orden_visual));
     setActivo(it.activo);
@@ -111,7 +122,7 @@ export default function PanelPreciosExpansion() {
         modalidad,
         etiqueta: etiqueta.trim(),
         descripcion: descripcion.trim(),
-        sku_componente_requerido: skuReq.trim().toUpperCase(),
+        sku_componente_referencia: skuRef.trim().toUpperCase() || null,
         precio_venta_usd: Number(precioVenta || 0),
         orden_visual: Number(ordenVisual || 100),
         activo,
@@ -140,11 +151,45 @@ export default function PanelPreciosExpansion() {
     }
   };
 
+  const guardarCargaRapida = async () => {
+    const modificados = items.filter((it) => {
+      const val = Number(preciosInline[it.id] ?? it.precio_venta_usd);
+      return !Number.isNaN(val) && Math.abs(val - it.precio_venta_usd) >= 0.005;
+    });
+    if (modificados.length === 0) {
+      setExito("No hay cambios de precio pendientes por guardar.");
+      return;
+    }
+    setGuardando(true);
+    setError(null);
+    setExito(null);
+    try {
+      await Promise.all(
+        modificados.map((it) => {
+          const nuevoPrecio = Number(preciosInline[it.id] ?? 0);
+          return solicitarApi(`/api/admin/precios-expansion/${it.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              precio_venta_usd: nuevoPrecio,
+              activo: nuevoPrecio > 0 ? true : it.activo,
+            }),
+          });
+        })
+      );
+      setExito(`Carga rápida aplicada: ${modificados.length} precio(s) actualizados y activados.`);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ErrorApi ? err.message : "Error en carga rápida.");
+    } finally {
+      setGuardando(false);
+    }
+  };
+
   const toggleActivo = async (it: ExpansionAdmin) => {
     setError(null);
     try {
       await solicitarApi(`/api/admin/precios-expansion/${it.id}`, {
-        method: "PUT",
+        method: "PATCH",
         body: JSON.stringify({ activo: !it.activo }),
       });
       await cargar();
@@ -172,13 +217,13 @@ export default function PanelPreciosExpansion() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-lg font-black text-slate-900">
-            Precios de Expansiones (RAM / SSD)
+            Tabla de Precios de Expansión (RAM / SSD)
           </h3>
           <p className="text-xs text-slate-500">
-            Configura los precios de venta visibles en el Cotizador. El costo promedio de ALM-01 y el margen son visibles solo para Administración/Dirección.
+            Solo las opciones activas con precio mayor a $0.00 aparecen en el Cotizador de Ventas (sin bloqueo de stock).
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void cargar()}
@@ -186,6 +231,15 @@ export default function PanelPreciosExpansion() {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${cargando ? "animate-spin" : ""}`} />
             Refrescar
+          </button>
+          <button
+            type="button"
+            disabled={guardando}
+            onClick={() => void guardarCargaRapida()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            Carga Rápida (Guardar precios)
           </button>
           <button
             type="button"
@@ -217,11 +271,10 @@ export default function PanelPreciosExpansion() {
             <tr>
               <th className="px-3 py-2.5">Tipo / Modalidad</th>
               <th className="px-3 py-2.5">Etiqueta</th>
-              <th className="px-3 py-2.5">SKU ALM-01</th>
-              <th className="px-3 py-2.5 text-center">Stock ALM-01</th>
-              <th className="px-3 py-2.5 text-right">Costo Prom.</th>
-              <th className="px-3 py-2.5 text-right">Precio Venta</th>
-              <th className="px-3 py-2.5 text-right">Margen Est.</th>
+              <th className="px-3 py-2.5">SKU Ref. ALM-01</th>
+              {mostrarCostos && <th className="px-3 py-2.5 text-right">Costo Ref.</th>}
+              <th className="px-3 py-2.5 text-right">Precio Venta USD (Editable)</th>
+              {mostrarCostos && <th className="px-3 py-2.5 text-right">Margen Est.</th>}
               <th className="px-3 py-2.5 text-center">Estado</th>
               <th className="px-3 py-2.5 text-right">Acciones</th>
             </tr>
@@ -229,8 +282,8 @@ export default function PanelPreciosExpansion() {
           <tbody className="divide-y divide-slate-100">
             {cargando ? (
               <tr>
-                <td colSpan={9} className="px-4 py-6 text-center text-slate-400">
-                  Cargando tabulador de expansiones...
+                <td colSpan={mostrarCostos ? 8 : 6} className="px-4 py-6 text-center text-slate-400">
+                  Cargando Tabla de Precios de Expansión...
                 </td>
               </tr>
             ) : (
@@ -248,36 +301,36 @@ export default function PanelPreciosExpansion() {
                     <p className="font-bold text-slate-900">{it.etiqueta}</p>
                     <p className="text-[10px] text-slate-400 font-mono">{it.codigo}</p>
                   </td>
-                  <td className="px-3 py-2.5 font-mono font-semibold text-slate-700">
-                    {it.sku_componente_requerido}
+                  <td className="px-3 py-2.5 font-mono text-slate-600">
+                    {it.sku_componente_referencia || "—"}
                   </td>
-                  <td className="px-3 py-2.5 text-center">
-                    <span
-                      className={`px-2 py-0.5 rounded-full font-bold ${
-                        it.stock_alm01 <= 0
-                          ? "bg-red-50 text-red-700"
-                          : it.stock_alm01 <= 3
-                          ? "bg-amber-50 text-amber-800"
-                          : "bg-emerald-50 text-emerald-700"
-                      }`}
-                    >
-                      {it.stock_alm01}
-                    </span>
+                  {mostrarCostos && (
+                    <td className="px-3 py-2.5 text-right text-slate-600">
+                      {formatearUsd(it.costo_promedio_ponderado_usd ?? 0)}
+                    </td>
+                  )}
+                  <td className="px-3 py-2.5 text-right">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={preciosInline[it.id] ?? it.precio_venta_usd.toFixed(2)}
+                      onChange={(e) =>
+                        setPreciosInline((prev) => ({ ...prev, [it.id]: e.target.value }))
+                      }
+                      className="w-24 px-2 py-1 rounded-lg border border-slate-300 text-right font-black text-[#003566] bg-white"
+                    />
                   </td>
-                  <td className="px-3 py-2.5 text-right text-slate-600">
-                    {formatearUsd(it.costo_promedio_ponderado_usd)}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-black text-[#003566]">
-                    {formatearUsd(it.precio_venta_usd)}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-bold text-emerald-700">
-                    {formatearUsd(it.margen_usd)}
-                    {it.margen_pct !== null && (
-                      <span className="block text-[10px] text-slate-500">
-                        {it.margen_pct.toFixed(1)}%
-                      </span>
-                    )}
-                  </td>
+                  {mostrarCostos && (
+                    <td className="px-3 py-2.5 text-right font-bold text-emerald-700">
+                      {formatearUsd(it.margen_usd ?? 0)}
+                      {it.margen_pct !== null && it.margen_pct !== undefined && (
+                        <span className="block text-[10px] text-slate-500">
+                          {it.margen_pct.toFixed(1)}%
+                        </span>
+                      )}
+                    </td>
+                  )}
                   <td className="px-3 py-2.5 text-center">
                     <button
                       type="button"
@@ -344,12 +397,13 @@ export default function PanelPreciosExpansion() {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">SKU ALM-01 *</label>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    SKU Ref. ALM-01 (opcional)
+                  </label>
                   <input
                     type="text"
-                    required
-                    value={skuReq}
-                    onChange={(e) => setSkuReq(e.target.value)}
+                    value={skuRef}
+                    onChange={(e) => setSkuRef(e.target.value)}
                     placeholder="RAM-DDR4-8G"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
                   />
@@ -429,7 +483,7 @@ export default function PanelPreciosExpansion() {
                   checked={activo}
                   onChange={(e) => setActivo(e.target.checked)}
                 />
-                Visible en el Cotizador de Ventas
+                Visible en el Cotizador de Ventas (requiere precio &gt; $0)
               </label>
               <div className="flex justify-end gap-2 pt-2">
                 <button

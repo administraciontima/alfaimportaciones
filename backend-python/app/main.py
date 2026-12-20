@@ -27,6 +27,15 @@ from app.semilla_finanzas import ejecutar_semilla_finanzas
 def asegurar_columnas_compatibles() -> None:
     """Agrega columnas nuevas de forma idempotente en PostgreSQL y SQLite sin perder datos."""
     inspector = inspect(motor)
+    if inspector.has_table("precios_expansion"):
+        columnas_pe = {col["name"] for col in inspector.get_columns("precios_expansion")}
+        if "sku_componente_referencia" not in columnas_pe:
+            with motor.begin() as conexion:
+                conexion.execute(text("ALTER TABLE precios_expansion ADD COLUMN sku_componente_referencia VARCHAR(60) NULL"))
+        if "updated_by" not in columnas_pe:
+            with motor.begin() as conexion:
+                conexion.execute(text("ALTER TABLE precios_expansion ADD COLUMN updated_by INTEGER NULL"))
+
     if inspector.has_table("activos_fijos"):
         columnas_af = {col["name"] for col in inspector.get_columns("activos_fijos")}
         nuevas_af = [

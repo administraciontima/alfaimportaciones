@@ -56,10 +56,10 @@ interface ExpansionItem {
   modalidad: "ADICIONAL" | "CAMBIO";
   etiqueta: string;
   descripcion: string;
-  sku_componente_requerido: string;
+  sku_componente_referencia?: string | null;
   precio_venta_usd: number;
   disponible: boolean;
-  estado_stock: "EN_STOCK" | "STOCK_BAJO" | "SIN_STOCK";
+  etiqueta_deposito?: string | null;
   orden_visual: number;
 }
 
@@ -90,22 +90,17 @@ interface CalculoCotizacion {
   } | null;
 }
 
-function badgeEstadoStock(estado: ExpansionItem["estado_stock"]) {
-  if (estado === "EN_STOCK") {
+function badgeDepositoInformativo(etiqueta?: string | null) {
+  if (!etiqueta) return null;
+  if (etiqueta.toLowerCase().includes("en depósito")) {
     return {
-      texto: "Disponible",
+      texto: etiqueta,
       clase: "bg-emerald-50 text-emerald-700 border-emerald-200",
     };
   }
-  if (estado === "STOCK_BAJO") {
-    return {
-      texto: "Stock bajo",
-      clase: "bg-amber-50 text-amber-800 border-amber-200",
-    };
-  }
   return {
-    texto: "Sin stock",
-    clase: "bg-slate-100 text-slate-500 border-slate-200",
+    texto: etiqueta,
+    clase: "bg-sky-50 text-sky-700 border-sky-200",
   };
 }
 
@@ -283,6 +278,9 @@ export default function PaginaCotizadorStock() {
     const obsPartes: string[] = [];
     if (expRamSel) obsPartes.push(`Expansión RAM: ${expRamSel.etiqueta} (+$${expRamSel.precio_venta_usd.toFixed(2)})`);
     if (expSsdSel) obsPartes.push(`Expansión Disco: ${expSsdSel.etiqueta} (+$${expSsdSel.precio_venta_usd.toFixed(2)})`);
+    if (obsPartes.length > 0) {
+      obsPartes.push("Trasladar componente(s) desde Almacén Guaparo a la tienda solicitante");
+    }
 
     const params = new URLSearchParams();
     params.set("nueva", "1");
@@ -558,6 +556,11 @@ export default function PaginaCotizadorStock() {
                   </p>
                 </div>
 
+                {/* Nota operativa de traslado desde Guaparo */}
+                <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-[11px] text-sky-900 font-medium">
+                  Si el cliente aprueba la expansión, el componente se traslada desde <b>Almacén Guaparo</b> a la tienda solicitante.
+                </div>
+
                 {/* Expansión RAM */}
                 <div className="space-y-1.5">
                   <label className="block text-xs font-black text-slate-700 uppercase">
@@ -577,31 +580,30 @@ export default function PaginaCotizadorStock() {
                       <span>+$0.00</span>
                     </button>
                     {expansiones.ram.map((e) => {
-                      const b = badgeEstadoStock(e.estado_stock);
+                      const b = badgeDepositoInformativo(e.etiqueta_deposito);
                       const activo = expRamId === e.id;
                       return (
                         <button
                           key={e.id}
                           type="button"
-                          disabled={!e.disponible}
                           onClick={() => setExpRamId(e.id)}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition ${
-                            !e.disponible
-                              ? "bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed opacity-70"
-                              : activo
-                              ? "bg-[#003566] text-white border-[#003566] cursor-pointer"
-                              : "bg-white text-slate-800 border-slate-200 hover:border-[#003566]/40 cursor-pointer"
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition cursor-pointer ${
+                            activo
+                              ? "bg-[#003566] text-white border-[#003566]"
+                              : "bg-white text-slate-800 border-slate-200 hover:border-[#003566]/40"
                           }`}
                         >
                           <div className="text-left min-w-0">
                             <p className="font-bold truncate">{e.etiqueta}</p>
-                            <span
-                              className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[10px] font-bold ${
-                                activo ? "bg-white/15 text-white border-white/30" : b.clase
-                              }`}
-                            >
-                              {b.texto}
-                            </span>
+                            {b && (
+                              <span
+                                className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[10px] font-bold ${
+                                  activo ? "bg-white/15 text-white border-white/30" : b.clase
+                                }`}
+                              >
+                                {b.texto}
+                              </span>
+                            )}
                           </div>
                           <span className="font-black shrink-0">
                             +{formatearUsd(e.precio_venta_usd)}
@@ -631,31 +633,30 @@ export default function PaginaCotizadorStock() {
                       <span>+$0.00</span>
                     </button>
                     {expansiones.disco.map((e) => {
-                      const b = badgeEstadoStock(e.estado_stock);
+                      const b = badgeDepositoInformativo(e.etiqueta_deposito);
                       const activo = expSsdId === e.id;
                       return (
                         <button
                           key={e.id}
                           type="button"
-                          disabled={!e.disponible}
                           onClick={() => setExpSsdId(e.id)}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition ${
-                            !e.disponible
-                              ? "bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed opacity-70"
-                              : activo
-                              ? "bg-[#003566] text-white border-[#003566] cursor-pointer"
-                              : "bg-white text-slate-800 border-slate-200 hover:border-[#003566]/40 cursor-pointer"
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs transition cursor-pointer ${
+                            activo
+                              ? "bg-[#003566] text-white border-[#003566]"
+                              : "bg-white text-slate-800 border-slate-200 hover:border-[#003566]/40"
                           }`}
                         >
                           <div className="text-left min-w-0">
                             <p className="font-bold truncate">{e.etiqueta}</p>
-                            <span
-                              className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[10px] font-bold ${
-                                activo ? "bg-white/15 text-white border-white/30" : b.clase
-                              }`}
-                            >
-                              {b.texto}
-                            </span>
+                            {b && (
+                              <span
+                                className={`inline-block mt-0.5 px-1.5 py-0.2 rounded border text-[10px] font-bold ${
+                                  activo ? "bg-white/15 text-white border-white/30" : b.clase
+                                }`}
+                              >
+                                {b.texto}
+                              </span>
+                            )}
                           </div>
                           <span className="font-black shrink-0">
                             +{formatearUsd(e.precio_venta_usd)}

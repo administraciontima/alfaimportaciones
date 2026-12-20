@@ -19,7 +19,8 @@ from app.modelos_logistica import (
     SubAlmacenGuaparo,
 )
 from app.rutas.tasas import obtener_fecha_hoy, obtener_tasa_vigente_bd
-from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual, requerir_roles
+from app.seguridad import ROLES_ADMINISTRATIVOS, obtener_usuario_actual
+from app.utils.permisos import obtener_permisos_efectivos
 
 enrutador = APIRouter(prefix="/api", tags=["Cotizador y Expansiones"])
 
@@ -36,16 +37,19 @@ ROLES_COTIZADOR_PERMITIDOS = {
     "DIRECTOR",
 }
 
+ROLES_ADMIN_SET = {getattr(r, "value", str(r)) for r in ROLES_ADMINISTRATIVOS} | {"ADMIN", "DIRECTOR"}
+
+# Filas base en $0.00 (inactivas hasta que Administración o usuario autorizado cargue precios reales)
 SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
-    # RAM
     {
         "codigo": "RAM-DDR3-4G-ADD",
         "tipo": "RAM",
         "modalidad": "ADICIONAL",
         "etiqueta": "+4GB RAM DDR3 Adicional",
         "descripcion": "Instalación de módulo adicional de 4GB DDR3 en laptop compatible.",
-        "sku_componente_requerido": "RAM-DDR3-4G",
-        "precio_venta_usd": Decimal("15.00"),
+        "sku_componente_referencia": "RAM-DDR3-4G",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 10,
     },
     {
@@ -54,8 +58,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "ADICIONAL",
         "etiqueta": "+8GB RAM DDR3 Adicional",
         "descripcion": "Instalación de módulo adicional de 8GB DDR3 en laptop compatible.",
-        "sku_componente_requerido": "RAM-DDR3-8G",
-        "precio_venta_usd": Decimal("25.00"),
+        "sku_componente_referencia": "RAM-DDR3-8G",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 20,
     },
     {
@@ -64,8 +69,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "ADICIONAL",
         "etiqueta": "+4GB RAM DDR4 Adicional",
         "descripcion": "Instalación de módulo adicional de 4GB DDR4.",
-        "sku_componente_requerido": "RAM-DDR4-4G",
-        "precio_venta_usd": Decimal("20.00"),
+        "sku_componente_referencia": "RAM-DDR4-4G",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 30,
     },
     {
@@ -74,8 +80,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "ADICIONAL",
         "etiqueta": "+8GB RAM DDR4 Adicional",
         "descripcion": "Ampliación con módulo adicional de 8GB DDR4 (ej. 8GB → 16GB).",
-        "sku_componente_requerido": "RAM-DDR4-8G",
-        "precio_venta_usd": Decimal("40.00"),
+        "sku_componente_referencia": "RAM-DDR4-8G",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 40,
     },
     {
@@ -84,19 +91,20 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "CAMBIO",
         "etiqueta": "Cambio a 16GB RAM DDR4",
         "descripcion": "Reemplazo a módulo único de 16GB DDR4 para equipos de 1 solo slot.",
-        "sku_componente_requerido": "RAM-DDR4-16G",
-        "precio_venta_usd": Decimal("75.00"),
+        "sku_componente_referencia": "RAM-DDR4-16G",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 50,
     },
-    # DISCO
     {
         "codigo": "SSD-128-256-CHG",
         "tipo": "DISCO",
         "modalidad": "CAMBIO",
         "etiqueta": "Cambio SSD 128GB → 256GB",
-        "descripcion": "Reemplazo de unidad 128GB por SSD de 256GB con migración/sistema.",
-        "sku_componente_requerido": "SSD-256-ALL",
-        "precio_venta_usd": Decimal("25.00"),
+        "descripcion": "Reemplazo de unidad 128GB por SSD de 256GB con sistema instalado.",
+        "sku_componente_referencia": "SSD-256-ALL",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 60,
     },
     {
@@ -105,8 +113,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "CAMBIO",
         "etiqueta": "Cambio SSD 256GB → 512GB",
         "descripcion": "Reemplazo de unidad 256GB por SSD de 512GB con sistema instalado.",
-        "sku_componente_requerido": "SSD-512-ALL",
-        "precio_venta_usd": Decimal("45.00"),
+        "sku_componente_referencia": "SSD-512-ALL",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 70,
     },
     {
@@ -115,8 +124,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "CAMBIO",
         "etiqueta": "Cambio SSD 256GB → 1TB",
         "descripcion": "Reemplazo de unidad 256GB por SSD de 1TB de alta capacidad.",
-        "sku_componente_requerido": "SSD-1TB-ALL",
-        "precio_venta_usd": Decimal("95.00"),
+        "sku_componente_referencia": "SSD-1TB-ALL",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 80,
     },
     {
@@ -125,8 +135,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "ADICIONAL",
         "etiqueta": "Agregar 2do Disco SSD 256GB",
         "descripcion": "Instalación de segunda unidad SSD de 256GB (sin retirar el disco base).",
-        "sku_componente_requerido": "SSD-256-ALL",
-        "precio_venta_usd": Decimal("45.00"),
+        "sku_componente_referencia": "SSD-256-ALL",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 90,
     },
     {
@@ -135,8 +146,9 @@ SEMILLA_PRECIOS_EXPANSION: list[dict[str, Any]] = [
         "modalidad": "ADICIONAL",
         "etiqueta": "Agregar 2do Disco SSD 512GB",
         "descripcion": "Instalación de segunda unidad SSD de 512GB (sin retirar el disco base).",
-        "sku_componente_requerido": "SSD-512-ALL",
-        "precio_venta_usd": Decimal("75.00"),
+        "sku_componente_referencia": "SSD-512-ALL",
+        "precio_venta_usd": Decimal("0.00"),
+        "activo": False,
         "orden_visual": 100,
     },
 ]
@@ -154,7 +166,7 @@ def _q2(val: Decimal | float | int | None) -> Decimal:
 
 
 def ejecutar_semilla_precios_expansion(bd: Session) -> int:
-    """Inserta de forma idempotente el tabulador inicial de precios de expansión."""
+    """Inserta filas base en $0.00 (inactivas) solo si la tabla aún no tiene esos códigos."""
     existentes = {
         r[0].upper()
         for r in bd.query(PrecioExpansion.codigo).all()
@@ -164,7 +176,21 @@ def ejecutar_semilla_precios_expansion(bd: Session) -> int:
     for item in SEMILLA_PRECIOS_EXPANSION:
         if item["codigo"].upper() in existentes:
             continue
-        bd.add(PrecioExpansion(**item, activo=True))
+        sku_ref = item.get("sku_componente_referencia") or ""
+        bd.add(
+            PrecioExpansion(
+                codigo=item["codigo"],
+                tipo=item["tipo"],
+                modalidad=item["modalidad"],
+                etiqueta=item["etiqueta"],
+                descripcion=item["descripcion"],
+                sku_componente_requerido=sku_ref,
+                sku_componente_referencia=sku_ref or None,
+                precio_venta_usd=item["precio_venta_usd"],
+                activo=item["activo"],
+                orden_visual=item["orden_visual"],
+            )
+        )
         creados += 1
     if creados > 0:
         bd.commit()
@@ -189,16 +215,21 @@ def _resolver_almacen_guaparo_id(bd: Session) -> int | None:
     return suc_alt.id if suc_alt is not None else None
 
 
+def _sku_ref_efectivo(item: PrecioExpansion) -> str:
+    return (
+        (getattr(item, "sku_componente_referencia", None) or "")
+        or (getattr(item, "sku_componente_requerido", None) or "")
+    ).strip().upper()
+
+
 def _consultar_stock_y_costo_alm01(
     bd: Session,
-    sku_requerido: str,
+    sku_ref: str | None,
     almacen_id: int | None,
 ) -> tuple[int, Decimal]:
-    """
-    Consulta stock sano (1.1.05.01, excluyendo dañados) en ALM-01 Componentes
-    y su costo promedio ponderado para el SKU (o familia compatible).
-    """
-    sku_norm = (sku_requerido or "").strip().upper()
+    sku_norm = (sku_ref or "").strip().upper()
+    if not sku_norm:
+        return 0, Decimal("0.00")
     skus_buscar = ALIAS_FAMILIA_SKU.get(sku_norm, (sku_norm,))
 
     q = bd.query(StockComponentePonderado).filter(
@@ -217,7 +248,11 @@ def _consultar_stock_y_costo_alm01(
         Decimal(str(f.costo_promedio_usd or 0)) * int(f.cantidad or 0)
         for f in filas
     )
-    costo_prom = (total_val / total_qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if total_qty > 0 else Decimal("0.00")
+    costo_prom = (
+        (total_val / total_qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if total_qty > 0
+        else Decimal("0.00")
+    )
     return total_qty, costo_prom
 
 
@@ -260,8 +295,26 @@ def _verificar_acceso_cotizador(usuario: Usuario) -> None:
         )
 
 
+def _es_admin_o_director(usuario: Usuario) -> bool:
+    return (usuario.rol or "").upper() in ROLES_ADMIN_SET
+
+
+def _requerir_gestion_precios_expansion(
+    usuario: Usuario = Depends(obtener_usuario_actual),
+) -> Usuario:
+    if _es_admin_o_director(usuario):
+        return usuario
+    permisos = set(obtener_permisos_efectivos(usuario))
+    if "gestionar_precios_expansion" in permisos or "gestionar_precios_expansion:editar" in permisos:
+        return usuario
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="No tienes permiso para gestionar la Tabla de Precios de Expansión (requiere ADMIN, DIRECTOR o gestionar_precios_expansion).",
+    )
+
+
 # ==============================================================================
-# 1. ENDPOINTS COMERCIALES (BLINDADOS: JAMÁS EXPONEN COSTOS NI MÁRGENES)
+# 1. ENDPOINTS COMERCIALES (DESACOPLADOS DE BLOQUEO DE STOCK · SIN COSTOS)
 # ==============================================================================
 
 
@@ -293,10 +346,8 @@ def listar_modelos_disponibles_cotizador(
     disco_norm = (disco or "").strip().lower()
 
     agrupados: dict[tuple[str, str, str, str, str, str], dict[str, Any]] = {}
-    sedes_vistas: dict[int, str] = {}
 
     for eq in equipos:
-        # En ALM-01 Guaparo, solo considerar Producto Terminado (no preparación/incidencias/cementerio)
         if almacen_id is not None and eq.ubicacion_id == almacen_id:
             sub = (getattr(eq, "sub_almacen", None) or "").strip().upper()
             if sub and sub != SubAlmacenGuaparo.PRODUCTO_TERMINADO.value:
@@ -340,8 +391,6 @@ def listar_modelos_disponibles_cotizador(
         g["stock_total"] += 1
         sid = eq.ubicacion_id or 0
         snombre = eq.ubicacion.nombre if eq.ubicacion else "Sin Sede"
-        if sid:
-            sedes_vistas[sid] = snombre
         if sid not in g["_sedes"]:
             g["_sedes"][sid] = {
                 "sucursal_id": sid,
@@ -357,7 +406,6 @@ def listar_modelos_disponibles_cotizador(
         start=1,
     ):
         sedes_lista = sorted(g["_sedes"].values(), key=lambda s: -s["cantidad"])
-        # Sugerir preferiblemente una tienda (Local T38 o Local V30-V31) si tiene stock
         tiendas_con_stock = [
             s for s in sedes_lista
             if almacen_id is None or s["sucursal_id"] != almacen_id
@@ -392,13 +440,20 @@ def listar_expansiones_cotizador(
     usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
+    """
+    Devuelve todas las expansiones activas con precio > 0 desde `precios_expansion`.
+    DESACOPLADO DEL BLOQUEO DE STOCK: siempre seleccionables para cotizar.
+    """
     _verificar_acceso_cotizador(usuario_actual)
     ejecutar_semilla_precios_expansion(bd)
 
     almacen_id = _resolver_almacen_guaparo_id(bd)
     filas = (
         bd.query(PrecioExpansion)
-        .filter(PrecioExpansion.activo.is_(True))
+        .filter(
+            PrecioExpansion.activo.is_(True),
+            PrecioExpansion.precio_venta_usd > Decimal("0.00"),
+        )
         .order_by(PrecioExpansion.orden_visual.asc(), PrecioExpansion.id.asc())
         .all()
     )
@@ -407,20 +462,13 @@ def listar_expansiones_cotizador(
     disco_items: list[dict[str, Any]] = []
 
     for f in filas:
-        stock_alm01, _costo_oculto = _consultar_stock_y_costo_alm01(
-            bd, f.sku_componente_requerido, almacen_id
-        )
-        if stock_alm01 <= 0:
-            estado_stock = "SIN_STOCK"
-            disponible = False
-        elif stock_alm01 <= 3:
-            estado_stock = "STOCK_BAJO"
-            disponible = True
-        else:
-            estado_stock = "EN_STOCK"
-            disponible = True
+        sku_ref = _sku_ref_efectivo(f)
+        etiqueta_deposito: str | None = None
+        if sku_ref:
+            stock_alm01, _costo_oculto = _consultar_stock_y_costo_alm01(bd, sku_ref, almacen_id)
+            etiqueta_deposito = "En Depósito Guaparo" if stock_alm01 > 0 else "Bajo pedido a Depósito"
 
-        # Respuesta estrictamente saneada: SIN costos ni márgenes
+        # Respuesta estrictamente saneada: SIN costos, SIN márgenes y SIN bloqueo de stock
         item_pub = {
             "id": f.id,
             "codigo": f.codigo,
@@ -428,10 +476,10 @@ def listar_expansiones_cotizador(
             "modalidad": f.modalidad,
             "etiqueta": f.etiqueta,
             "descripcion": f.descripcion,
-            "sku_componente_requerido": f.sku_componente_requerido,
+            "sku_componente_referencia": sku_ref or None,
             "precio_venta_usd": float(_q2(f.precio_venta_usd)),
-            "disponible": disponible,
-            "estado_stock": estado_stock,
+            "disponible": True,  # Siempre cotizable sin bloqueo de stock
+            "etiqueta_deposito": etiqueta_deposito,
             "orden_visual": f.orden_visual,
         }
         if f.tipo.upper() == "RAM":
@@ -470,13 +518,14 @@ def calcular_cotizacion_expansion(
                 PrecioExpansion.id == datos.expansion_ram_id,
                 PrecioExpansion.tipo == "RAM",
                 PrecioExpansion.activo.is_(True),
+                PrecioExpansion.precio_venta_usd > Decimal("0.00"),
             )
             .first()
         )
         if exp_ram is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Expansión de RAM no encontrada o inactiva.",
+                detail="Expansión de RAM no encontrada o sin precio activo.",
             )
         precio_ram = _q2(exp_ram.precio_venta_usd)
         etiqueta_ram = exp_ram.etiqueta
@@ -488,13 +537,14 @@ def calcular_cotizacion_expansion(
                 PrecioExpansion.id == datos.expansion_ssd_id,
                 PrecioExpansion.tipo == "DISCO",
                 PrecioExpansion.activo.is_(True),
+                PrecioExpansion.precio_venta_usd > Decimal("0.00"),
             )
             .first()
         )
         if exp_ssd is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Expansión de Disco (SSD) no encontrada o inactiva.",
+                detail="Expansión de Disco (SSD) no encontrada o sin precio activo.",
             )
         precio_ssd = _q2(exp_ssd.precio_venta_usd)
         etiqueta_ssd = exp_ssd.etiqueta
@@ -550,7 +600,7 @@ def calcular_cotizacion_expansion(
 
 
 # ==============================================================================
-# 2. GESTIÓN ADMINISTRATIVA DEL TABULADOR (SOLO ADMIN Y DIRECTOR)
+# 2. CRUD TABLA DE PRECIOS DE EXPANSIÓN (ADMIN / DIRECTOR / PERMISO DELEGABLE)
 # ==============================================================================
 
 
@@ -560,7 +610,8 @@ class PrecioExpansionCrearEntrada(BaseModel):
     modalidad: Literal["ADICIONAL", "CAMBIO"]
     etiqueta: str = Field(min_length=2, max_length=160)
     descripcion: str = Field(default="", max_length=300)
-    sku_componente_requerido: str = Field(min_length=2, max_length=60)
+    sku_componente_referencia: str | None = Field(default=None, max_length=60)
+    sku_componente_requerido: str | None = Field(default=None, max_length=60)
     precio_venta_usd: Decimal = Field(ge=0)
     activo: bool = True
     orden_visual: int = Field(default=100, ge=0, le=9999)
@@ -571,7 +622,8 @@ class PrecioExpansionActualizarEntrada(BaseModel):
     modalidad: Literal["ADICIONAL", "CAMBIO"] | None = None
     etiqueta: str | None = Field(default=None, min_length=2, max_length=160)
     descripcion: str | None = Field(default=None, max_length=300)
-    sku_componente_requerido: str | None = Field(default=None, min_length=2, max_length=60)
+    sku_componente_referencia: str | None = Field(default=None, max_length=60)
+    sku_componente_requerido: str | None = Field(default=None, max_length=60)
     precio_venta_usd: Decimal | None = Field(default=None, ge=0)
     activo: bool | None = None
     orden_visual: int | None = Field(default=None, ge=0, le=9999)
@@ -581,55 +633,62 @@ def _serializar_expansion_admin(
     bd: Session,
     item: PrecioExpansion,
     almacen_id: int | None,
+    mostrar_costos: bool,
 ) -> dict[str, Any]:
-    stock_alm01, costo_prom = _consultar_stock_y_costo_alm01(
-        bd, item.sku_componente_requerido, almacen_id
-    )
+    sku_ref = _sku_ref_efectivo(item)
+    stock_alm01, costo_prom = _consultar_stock_y_costo_alm01(bd, sku_ref, almacen_id)
     precio = _q2(item.precio_venta_usd)
-    margen_usd = _q2(precio - costo_prom) if costo_prom > 0 else precio
-    margen_pct = (
-        float(((precio - costo_prom) / precio * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-        if precio > 0 and costo_prom > 0
-        else None
-    )
-    return {
+
+    salida: dict[str, Any] = {
         "id": item.id,
         "codigo": item.codigo,
         "tipo": item.tipo,
         "modalidad": item.modalidad,
         "etiqueta": item.etiqueta,
         "descripcion": item.descripcion,
-        "sku_componente_requerido": item.sku_componente_requerido,
+        "sku_componente_referencia": sku_ref or None,
+        "sku_componente_requerido": sku_ref,
         "precio_venta_usd": float(precio),
-        "costo_promedio_ponderado_usd": float(costo_prom),
         "stock_alm01": stock_alm01,
-        "margen_usd": float(margen_usd),
-        "margen_pct": margen_pct,
         "activo": item.activo,
         "orden_visual": item.orden_visual,
+        "updated_by": item.updated_by,
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
     }
+    # Solo ADMIN / DIRECTOR ven costo referencial y margen estimado
+    if mostrar_costos:
+        margen_usd = _q2(precio - costo_prom) if (precio > 0 and costo_prom > 0) else Decimal("0.00")
+        margen_pct = (
+            float(((precio - costo_prom) / precio * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            if precio > 0 and costo_prom > 0
+            else None
+        )
+        salida["costo_promedio_ponderado_usd"] = float(costo_prom)
+        salida["margen_usd"] = float(margen_usd)
+        salida["margen_pct"] = margen_pct
+    return salida
 
 
 @enrutador.get("/admin/precios-expansion")
 def listar_precios_expansion_admin(
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(_requerir_gestion_precios_expansion),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
     ejecutar_semilla_precios_expansion(bd)
     almacen_id = _resolver_almacen_guaparo_id(bd)
+    mostrar_costos = _es_admin_o_director(usuario_actual)
     filas = (
         bd.query(PrecioExpansion)
         .order_by(PrecioExpansion.orden_visual.asc(), PrecioExpansion.id.asc())
         .all()
     )
-    return [_serializar_expansion_admin(bd, f, almacen_id) for f in filas]
+    return [_serializar_expansion_admin(bd, f, almacen_id, mostrar_costos) for f in filas]
 
 
 @enrutador.post("/admin/precios-expansion", status_code=status.HTTP_201_CREATED)
 def crear_precio_expansion_admin(
     datos: PrecioExpansionCrearEntrada,
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    usuario_actual: Usuario = Depends(_requerir_gestion_precios_expansion),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     cod = datos.codigo.strip().upper()
@@ -638,31 +697,33 @@ def crear_precio_expansion_admin(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Ya existe una expansión con el código '{cod}'.",
         )
+    sku_ref = (datos.sku_componente_referencia or datos.sku_componente_requerido or "").strip().upper()
     nuevo = PrecioExpansion(
         codigo=cod,
         tipo=datos.tipo,
         modalidad=datos.modalidad,
         etiqueta=datos.etiqueta.strip(),
         descripcion=datos.descripcion.strip(),
-        sku_componente_requerido=datos.sku_componente_requerido.strip().upper(),
+        sku_componente_requerido=sku_ref,
+        sku_componente_referencia=sku_ref or None,
         precio_venta_usd=_q2(datos.precio_venta_usd),
         activo=datos.activo,
         orden_visual=datos.orden_visual,
+        updated_by=usuario_actual.id,
         updated_at=datetime.utcnow(),
     )
     bd.add(nuevo)
     bd.commit()
     bd.refresh(nuevo)
     almacen_id = _resolver_almacen_guaparo_id(bd)
-    return _serializar_expansion_admin(bd, nuevo, almacen_id)
+    return _serializar_expansion_admin(bd, nuevo, almacen_id, _es_admin_o_director(usuario_actual))
 
 
-@enrutador.put("/admin/precios-expansion/{item_id}")
-def actualizar_precio_expansion_admin(
+def _aplicar_actualizacion_expansion(
     item_id: int,
     datos: PrecioExpansionActualizarEntrada,
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
-    bd: Session = Depends(obtener_bd),
+    usuario_actual: Usuario,
+    bd: Session,
 ) -> dict[str, Any]:
     item = bd.query(PrecioExpansion).filter(PrecioExpansion.id == item_id).first()
     if item is None:
@@ -676,26 +737,50 @@ def actualizar_precio_expansion_admin(
         item.etiqueta = datos.etiqueta.strip()
     if datos.descripcion is not None:
         item.descripcion = datos.descripcion.strip()
-    if datos.sku_componente_requerido is not None:
-        item.sku_componente_requerido = datos.sku_componente_requerido.strip().upper()
+    if datos.sku_componente_referencia is not None or datos.sku_componente_requerido is not None:
+        sku_ref = (datos.sku_componente_referencia if datos.sku_componente_referencia is not None else datos.sku_componente_requerido) or ""
+        sku_ref = sku_ref.strip().upper()
+        item.sku_componente_referencia = sku_ref or None
+        item.sku_componente_requerido = sku_ref
     if datos.precio_venta_usd is not None:
         item.precio_venta_usd = _q2(datos.precio_venta_usd)
     if datos.activo is not None:
         item.activo = datos.activo
     if datos.orden_visual is not None:
         item.orden_visual = datos.orden_visual
+    item.updated_by = usuario_actual.id
     item.updated_at = datetime.utcnow()
 
     bd.commit()
     bd.refresh(item)
     almacen_id = _resolver_almacen_guaparo_id(bd)
-    return _serializar_expansion_admin(bd, item, almacen_id)
+    return _serializar_expansion_admin(bd, item, almacen_id, _es_admin_o_director(usuario_actual))
+
+
+@enrutador.put("/admin/precios-expansion/{item_id}")
+def actualizar_precio_expansion_admin(
+    item_id: int,
+    datos: PrecioExpansionActualizarEntrada,
+    usuario_actual: Usuario = Depends(_requerir_gestion_precios_expansion),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    return _aplicar_actualizacion_expansion(item_id, datos, usuario_actual, bd)
+
+
+@enrutador.patch("/admin/precios-expansion/{item_id}")
+def parchear_precio_expansion_admin(
+    item_id: int,
+    datos: PrecioExpansionActualizarEntrada,
+    usuario_actual: Usuario = Depends(_requerir_gestion_precios_expansion),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    return _aplicar_actualizacion_expansion(item_id, datos, usuario_actual, bd)
 
 
 @enrutador.delete("/admin/precios-expansion/{item_id}")
 def eliminar_precio_expansion_admin(
     item_id: int,
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    _usuario: Usuario = Depends(_requerir_gestion_precios_expansion),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
     item = bd.query(PrecioExpansion).filter(PrecioExpansion.id == item_id).first()

@@ -116,6 +116,7 @@ CATALOGO_GRUPOS_PERMISOS: list[dict[str, Any]] = [
             _panel("editar_precios", "Modificar Precios de Venta", "", "Editar precios de catálogo, descuentos especiales y tasas manuales.", soporta_edicion=False),
             _panel("anular_operaciones", "Anular Ventas o Movimientos", "", "Anular notas de venta, liquidaciones o movimientos financieros.", soporta_edicion=False),
             _panel("exportar_reportes", "Exportar PDF / Excel", "", "Descargar reportes gerenciales, cierres y libros en PDF y Excel.", soporta_edicion=False),
+            _panel("gestionar_precios_expansion", "Gestionar Tabla de Precios de Expansión", "/dashboard/configuracion/precios-expansion", "Permitir gestionar la Tabla de Precios de Expansión (RAM y SSD) sin exponer costos internos.", soporta_edicion=False),
         ],
     },
 ]
@@ -642,6 +643,8 @@ def resolver_claves_modulo_api(ruta: str, metodo: str = "GET") -> tuple[str, ...
     if ruta_l.startswith("/api/ventas/") and ruta_l.endswith("/corregir"):
         return None
     if ruta_l.startswith("/api/ventas/cotizador"):
+        return None
+    if ruta_l.startswith("/api/admin/precios-expansion"):
         return None
 
     # Consultas GET compartidas (dropdowns / topbar): no bloquear por módulo

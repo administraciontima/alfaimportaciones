@@ -266,6 +266,15 @@ export default function DisenoDashboard({
           icono: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
           visible: esAdmin,
         },
+        {
+          href: "/dashboard/configuracion/precios-expansion",
+          etiqueta: "Precios de Expansión",
+          icono: <SlidersHorizontal className="w-4 h-4 shrink-0" />,
+          visible:
+            esAdmin ||
+            esDirector ||
+            tieneMod("gestionar_precios_expansion", false),
+        },
       ],
     },
     {
