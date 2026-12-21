@@ -113,10 +113,15 @@ export function formatearWhatsAppVenta(venta: VentaResumen): string {
     );
   }
 
+  const formatearPct = (valor: number): string => {
+    const redondeado = Math.round(valor * 10) / 10;
+    return Number.isInteger(redondeado) ? `${redondeado}%` : `${redondeado.toFixed(1)}%`;
+  };
+
   const pagosActivos = (venta.pagos || []).filter((p) => !p.anulado);
+  let totalCashea = 0;
   if (pagosActivos.length > 0) {
     lineas.push("", "💳 *Desglose de pagos:*");
-    let totalCashea = 0;
     for (const p of pagosActivos) {
       const montoTxt =
         p.moneda === "BS"
@@ -128,14 +133,24 @@ export function formatearWhatsAppVenta(venta: VentaResumen): string {
         totalCashea += Number(p.usd_nominal || 0);
       }
     }
-    if (totalCashea > 0) {
-      const casheaBs =
-        venta.tasa_bcv_snapshot > 0
-          ? ` (≈ ${formatearBs(totalCashea * venta.tasa_bcv_snapshot)} BCV)`
-          : "";
+    if (totalCashea > 0 || venta.es_cashea) {
+      const totalReg = Number(venta.total_regular_usd || 0);
+      const inicialCasheaUsd = Math.max(0, totalReg - totalCashea);
+      const pctInicial =
+        totalReg > 0 ? Math.min(100, Math.max(0, (inicialCasheaUsd / totalReg) * 100)) : 0;
+      const pctFinanciado = Math.max(0, 100 - pctInicial);
       lineas.push(
-        `🟣 *Financiado Cashea:* ${formatearUsd(totalCashea)}${casheaBs}`
+        `🟢 *Inicial cancelada (Cashea):* ${formatearUsd(inicialCasheaUsd)} (*${formatearPct(pctInicial)}*)`
       );
+      if (totalCashea > 0) {
+        const casheaBs =
+          venta.tasa_bcv_snapshot > 0
+            ? ` (≈ ${formatearBs(totalCashea * venta.tasa_bcv_snapshot)} BCV)`
+            : "";
+        lineas.push(
+          `🟣 *Financiado Cashea (${formatearPct(pctFinanciado)}):* ${formatearUsd(totalCashea)}${casheaBs}`
+        );
+      }
     }
   }
 
@@ -144,13 +159,26 @@ export function formatearWhatsAppVenta(venta: VentaResumen): string {
   }
 
   if (venta.estado === "CON_SALDO") {
+    const totalBaseCredito = Number(venta.total_promo_usd || 0);
     const cubierto = pagosActivos.reduce(
       (acc, p) => acc + Number(p.cubre_promo_usd || 0),
       0
     );
-    const saldo = Math.max(0, Number(venta.total_promo_usd) - cubierto);
+    const saldo = Math.max(0, totalBaseCredito - cubierto);
+    const pctInicialCredito =
+      totalBaseCredito > 0
+        ? Math.min(100, Math.max(0, (cubierto / totalBaseCredito) * 100))
+        : 0;
+    const pctRestante = Math.max(0, 100 - pctInicialCredito);
+    if (totalCashea <= 0 && !venta.es_cashea) {
+      lineas.push(
+        `🟢 *Inicial cancelada (Crédito):* ${formatearUsd(cubierto)} (*${formatearPct(pctInicialCredito)}*)`
+      );
+    }
     if (saldo > 0) {
-      lineas.push(`⚠️ *Cuenta por Cobrar:* ${formatearUsd(saldo)}`);
+      lineas.push(
+        `⚠️ *Cuenta por Cobrar (${formatearPct(pctRestante)} restante):* ${formatearUsd(saldo)}`
+      );
     }
   }
 
