@@ -10,11 +10,15 @@ import {
   FileDown,
   FileSpreadsheet,
   Pencil,
+  Percent,
   Plus,
   Receipt,
   RotateCcw,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalReporteInicialCero, {
+  extraerVentasInicialCero,
+} from "@/componentes/ModalReporteInicialCero";
 import PanelApartadosCobros from "@/componentes/PanelApartadosCobros";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
@@ -66,6 +70,11 @@ export default function PaginaHistorialVentas() {
   const [motivo, setMotivo] = useState("");
   const [procesando, setProcesando] = useState(false);
   const [exportandoExcel, setExportandoExcel] = useState(false);
+  const [modalInicialCero, setModalInicialCero] = useState(false);
+  const conteoInicialCero = useMemo(
+    () => extraerVentasInicialCero(ventas).length,
+    [ventas]
+  );
 
   // Modal Corregir Venta (DIRECCION / LIDER_VENTAS)
   const [ventaCorregir, setVentaCorregir] = useState<VentaResumen | null>(null);
@@ -276,6 +285,19 @@ export default function PaginaHistorialVentas() {
 
         {!esAsesora && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModalInicialCero(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-purple-300 bg-purple-50 hover:bg-purple-100 text-purple-900 text-xs font-bold cursor-pointer"
+            >
+              <Percent className="w-4 h-4" />
+              <span>Reporte Inicial 0%</span>
+              {conteoInicialCero > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-purple-700 text-white text-[10px] font-black">
+                  {conteoInicialCero}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               disabled={exportandoExcel}
@@ -729,6 +751,12 @@ export default function PaginaHistorialVentas() {
           </div>
         </div>
       )}
+
+      <ModalReporteInicialCero
+        abierto={modalInicialCero}
+        onCerrar={() => setModalInicialCero(false)}
+        ventas={ventas}
+      />
         </>
       )}
     </div>
