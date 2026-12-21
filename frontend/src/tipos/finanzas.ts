@@ -144,6 +144,7 @@ export interface VentaResumen {
     serial: string | null;
     articulo_id: number | null;
     descripcion: string;
+    descripcion_completa?: string;
     descripcion_servicio?: string;
     es_servicio_tecnico?: boolean;
     cantidad: number;

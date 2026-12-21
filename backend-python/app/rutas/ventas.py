@@ -224,7 +224,7 @@ def evaluar_venta(
                     "equipo": equipo,
                     "articulo": None,
                     "articulo_id": equipo.articulo_id,
-                    "descripcion": equipo.modelo or equipo.serial,
+                    "descripcion": _construir_descripcion_equipo_completa(equipo),
                     "descripcion_servicio": (getattr(it, "descripcion_servicio", "") or "").strip(),
                     "cantidad": 1,
                     "precio_promo_usd": promo_unit,
@@ -443,6 +443,56 @@ def evaluar_venta(
     }
 
 
+def _construir_descripcion_equipo_completa(equipo: Equipo) -> str:
+    """Construye una descripción completa y legible del equipo (marca, modelo, CPU, RAM/SSD, pantalla)."""
+    marca = (getattr(equipo, "marca", "") or "").strip()
+    modelo = (getattr(equipo, "modelo", "") or "").strip()
+    if marca and modelo:
+        titulo = modelo if modelo.upper().startswith(marca.upper()) else f"{marca} {modelo}"
+    else:
+        titulo = modelo or marca or (equipo.serial or "Equipo")
+
+    partes: list[str] = [titulo]
+    cpu = (getattr(equipo, "procesador", "") or "").strip()
+    if cpu and cpu.upper() not in titulo.upper():
+        partes.append(cpu)
+
+    cfg = (getattr(equipo, "configuracion", "") or "").strip()
+    if not cfg:
+        ram_gb = getattr(equipo, "ram_gb", None)
+        ssd_gb = getattr(equipo, "ssd_gb", None)
+        cfg_parts = []
+        if ram_gb:
+            cfg_parts.append(f"{ram_gb}GB RAM")
+        if ssd_gb:
+            cfg_parts.append(f"{ssd_gb}GB SSD")
+        cfg = " / ".join(cfg_parts)
+    if cfg and cfg.upper() not in " ".join(partes).upper():
+        partes.append(cfg)
+
+    pantalla = (getattr(equipo, "pantalla_pulgadas", "") or "").strip()
+    if pantalla and pantalla.upper() not in " ".join(partes).upper():
+        partes.append(pantalla)
+
+    if getattr(equipo, "es_tactil", False) and "TÁCTIL" not in " ".join(partes).upper() and "TACTIL" not in " ".join(partes).upper():
+        partes.append("Táctil")
+
+    return " · ".join(partes)
+
+
+def _construir_descripcion_detalle_completa(d: VentaDetalle) -> str:
+    """Devuelve la descripción completa para cualquier ítem de una nota (equipo, componente, accesorio o servicio)."""
+    if d.equipo is not None:
+        return _construir_descripcion_equipo_completa(d.equipo)
+    base = (d.descripcion or "").strip()
+    if d.articulo is not None:
+        art_desc = (getattr(d.articulo, "descripcion", "") or "").strip()
+        art_sku = (getattr(d.articulo, "sku", "") or "").strip()
+        if art_desc and art_desc.lower() not in base.lower():
+            return f"{art_sku} - {art_desc}" if art_sku else art_desc
+    return base
+
+
 def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
     datos: dict[str, Any] = {
         "id": venta.id,
@@ -497,6 +547,7 @@ def serializar_venta(venta: Venta, incluir_costos: bool) -> dict[str, Any]:
                 "serial": d.equipo.serial if d.equipo else None,
                 "articulo_id": d.articulo_id,
                 "descripcion": d.descripcion,
+                "descripcion_completa": _construir_descripcion_detalle_completa(d),
                 "descripcion_servicio": d.descripcion_servicio or "",
                 "es_servicio_tecnico": bool(d.articulo and d.articulo.tipo == TipoArticulo.SERVICIO.value),
                 "cantidad": d.cantidad,

@@ -91,13 +91,14 @@ export function formatearWhatsAppVenta(venta: VentaResumen): string {
   for (const d of venta.detalles) {
     const esObsequio =
       Number(d.precio_promo_usd) === 0 && Number(d.precio_regular_usd) === 0;
+    const descItem = (d.descripcion_completa || d.descripcion || "Ítem").trim();
     const serialTxt = d.serial ? ` [Serial: ${d.serial}]` : "";
     const precioTxt = esObsequio
       ? "*OBSEQUIO ($0.00)*"
       : `${formatearUsd(d.precio_promo_usd)} Promo / ${formatearUsd(d.precio_regular_usd)} Reg.`;
-    lineas.push(`• ${d.cantidad}x ${d.descripcion}${serialTxt} — ${precioTxt}`);
+    lineas.push(`• ${d.cantidad}x ${descItem}${serialTxt} — ${precioTxt}`);
     if (d.descripcion_servicio && d.descripcion_servicio.trim()) {
-      lineas.push(`  ↳ _Trabajo:_ ${d.descripcion_servicio.trim()}`);
+      lineas.push(`  ↳ _Detalle:_ ${d.descripcion_servicio.trim()}`);
     }
   }
 
