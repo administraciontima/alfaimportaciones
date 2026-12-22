@@ -791,6 +791,7 @@ async def confirmar_carga_masiva_preparacion(
     hoy = obtener_fecha_hoy()
     ahora = _ahora_caracas()
     equipos_actualizados = 0
+    equipos_actualizados_ids: list[int] = []
     requisiciones_creadas: list[dict[str, Any]] = []
     componentes_descontados = 0
     correlativo_req = 0
@@ -824,6 +825,8 @@ async def confirmar_carga_masiva_preparacion(
             eq.bateria_salud_real = ficha["bateria_salud_real"][:120]
             eq.mac_address = ficha["mac_address"][:80]
             eq.observaciones_tecnico = ficha["observaciones_tecnico"]
+            eq.fecha_revision_tecnica = hoy
+            eq.tecnico_revision = (fila["tecnico"] or usuario_actual.nombre)[:120]
 
             specs_partes = [
                 f"CPU: {ficha['procesador']}" if ficha["procesador"] else "",
@@ -945,6 +948,7 @@ async def confirmar_carga_masiva_preparacion(
                 )
             )
             equipos_actualizados += 1
+            equipos_actualizados_ids.append(eq.id)
 
         bd.commit()
     except HTTPException:
@@ -960,6 +964,7 @@ async def confirmar_carga_masiva_preparacion(
     return {
         "mensaje": "Carga masiva de preparación confirmada correctamente.",
         "equipos_actualizados": equipos_actualizados,
+        "equipos_actualizados_ids": equipos_actualizados_ids,
         "pasan_a_listo": analisis["resumen"]["pasan_a_listo"],
         "pasan_a_incidencia": analisis["resumen"]["pasan_a_incidencia"],
         "componentes_descontados": componentes_descontados,

@@ -694,10 +694,12 @@ def obtener_etiquetas_pdf_en_serie(
     compra_id: int | None = Query(default=None),
     sucursal_id: int | None = Query(default=None),
     estado: str = Query(default=""),
+    fecha_revision: str = Query(default=""),
+    solo_sin_etiqueta: bool = Query(default=False),
     usuario_actual: Usuario = Depends(requerir_roles(*ROLES_ETIQUETA_PDF)),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
-    """Genera un PDF en serie (1 etiqueta por equipo con su serial único) filtrando por modelo, lote/compra o IDs."""
+    """Genera un PDF en serie (1 etiqueta por equipo con su serial único) filtrando por modelo, lote/compra, fecha de preparación o IDs."""
     from app.servicios.etiquetas_pdf import generar_etiquetas_pdf
 
     q = bd.query(Equipo).options(joinedload(Equipo.compra), joinedload(Equipo.ubicacion))
@@ -716,6 +718,15 @@ def obtener_etiquetas_pdf_en_serie(
             q = q.filter(Equipo.estado == estado.strip().upper())
         else:
             q = q.filter(Equipo.estado.notin_([EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value]))
+        if fecha_revision.strip():
+            fr_raw = fecha_revision.strip().lower()
+            try:
+                fr_date = _ahora_caracas_naive().date() if fr_raw == "hoy" else date.fromisoformat(fr_raw)
+                q = q.filter(Equipo.fecha_revision_tecnica == fr_date)
+            except ValueError:
+                pass
+        if solo_sin_etiqueta:
+            q = q.filter(Equipo.etiqueta_impresa_en.is_(None))
 
     equipos = q.order_by(Equipo.modelo.asc(), Equipo.serial.asc()).limit(500).all()
     if not equipos:

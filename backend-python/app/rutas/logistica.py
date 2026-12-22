@@ -161,6 +161,18 @@ def serializar_equipo(equipo: Equipo, incluir_costos: bool) -> dict[str, Any]:
         "recibido_por": equipo.recibido_por.nombre if equipo.recibido_por else None,
         "verificado_por": equipo.verificado_por.nombre if equipo.verificado_por else None,
         "fecha_recepcion": equipo.fecha_recepcion.isoformat() if equipo.fecha_recepcion else None,
+        "fecha_revision_tecnica": (
+            equipo.fecha_revision_tecnica.isoformat()
+            if getattr(equipo, "fecha_revision_tecnica", None)
+            else None
+        ),
+        "tecnico_revision": getattr(equipo, "tecnico_revision", "") or "",
+        "etiqueta_impresa_en": (
+            equipo.etiqueta_impresa_en.isoformat()
+            if getattr(equipo, "etiqueta_impresa_en", None)
+            else None
+        ),
+        "version_etiqueta": int(getattr(equipo, "version_etiqueta", 1) or 1),
         "nota": equipo.nota,
         "es_consignacion": bool(getattr(equipo, "es_consignacion", False)),
         "consignante_nombre": getattr(equipo, "consignante_nombre", "") or "",

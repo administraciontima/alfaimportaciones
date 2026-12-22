@@ -147,6 +147,8 @@ export interface EquipoInventario {
   recibido_por: string | null;
   verificado_por: string | null;
   fecha_recepcion: string | null;
+  fecha_revision_tecnica?: string | null;
+  tecnico_revision?: string;
   nota: string;
   es_consignacion?: boolean;
   consignante_nombre?: string;
@@ -240,6 +242,8 @@ export interface TrasladoResumen {
   recibido_por: string | null;
   fecha_envio: string;
   fecha_recepcion: string | null;
+  fecha_revision_tecnica?: string | null;
+  tecnico_revision?: string;
   nota: string;
   nota_recepcion: string;
   motivo_anulacion: string;

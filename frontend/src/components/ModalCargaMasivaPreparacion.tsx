@@ -67,7 +67,7 @@ export async function descargarPlantillaPreparacion28(formato: "xlsx" | "csv" = 
 interface Props {
   abierto: boolean;
   alCerrar: () => void;
-  alConfirmarExito: (mensaje: string) => void;
+  alConfirmarExito: (mensaje: string, equiposIds?: number[]) => void;
 }
 
 export default function ModalCargaMasivaPreparacion({
@@ -112,6 +112,7 @@ export default function ModalCargaMasivaPreparacion({
       form.append("archivo", archivo);
       const data = await subirArchivoApi<{
         equipos_actualizados: number;
+        equipos_actualizados_ids?: number[];
         pasan_a_listo: number;
         pasan_a_incidencia: number;
         componentes_descontados: number;
@@ -124,7 +125,7 @@ export default function ModalCargaMasivaPreparacion({
         `${(data.requisiciones_creadas || []).length} requisición(es) creada(s).`;
       setArchivo(null);
       setPreview(null);
-      alConfirmarExito(msg);
+      alConfirmarExito(msg, data.equipos_actualizados_ids || []);
       alCerrar();
     } catch (err) {
       setError(err instanceof ErrorApi ? err.message : "Error al confirmar la carga masiva.");

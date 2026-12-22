@@ -70,6 +70,8 @@ export default function PaginaPreparaciones() {
   const [busqueda, setBusqueda] = useState("");
   const [filtroSucursal, setFiltroSucursal] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
+  const [soloPreparadosHoy, setSoloPreparadosHoy] = useState(false);
+  const [soloSinEtiqueta, setSoloSinEtiqueta] = useState(false);
 
   // Selección masiva
   const [seleccionados, setSeleccionados] = useState<number[]>([]);
@@ -119,6 +121,32 @@ export default function PaginaPreparaciones() {
 
   usarAutoRefresco(cargarDatos);
 
+  const fechaHoyIso = useMemo(() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }, []);
+
+  const conteoPreparadosHoy = useMemo(
+    () =>
+      equipos.filter(
+        (eq) => eq.fecha_revision_tecnica === fechaHoyIso
+      ).length,
+    [equipos, fechaHoyIso]
+  );
+
+  const conteoSinEtiqueta = useMemo(
+    () =>
+      equipos.filter(
+        (eq) =>
+          (eq.estado === "LISTO" || eq.fecha_revision_tecnica === fechaHoyIso) &&
+          !eq.etiqueta_impresa_en
+      ).length,
+    [equipos, fechaHoyIso]
+  );
+
   const equiposFiltrados = useMemo(() => {
     return equipos.filter((eq) => {
       if (filtroSucursal && String(eq.ubicacion_id) !== filtroSucursal) return false;
@@ -126,14 +154,36 @@ export default function PaginaPreparaciones() {
         const estadoTarget = filtroEstado === "DISPONIBLE" ? "LISTO" : filtroEstado;
         if (eq.estado !== estadoTarget) return false;
       }
+      if (soloPreparadosHoy && eq.fecha_revision_tecnica !== fechaHoyIso) return false;
+      if (soloSinEtiqueta && eq.etiqueta_impresa_en) return false;
       if (busqueda.trim()) {
         const q = busqueda.trim().toLowerCase();
-        const texto = `${eq.serial} ${eq.modelo} ${eq.sku || ""} ${eq.ubicacion || ""}`.toLowerCase();
+        const texto = `${eq.serial} ${eq.modelo} ${eq.sku || ""} ${eq.ubicacion || ""} ${eq.tecnico_revision || ""}`.toLowerCase();
         if (!texto.includes(q)) return false;
       }
       return true;
     });
-  }, [equipos, filtroSucursal, filtroEstado, busqueda]);
+  }, [equipos, filtroSucursal, filtroEstado, soloPreparadosHoy, soloSinEtiqueta, fechaHoyIso, busqueda]);
+
+  const imprimirEtiquetasLote = async (
+    ids: number[],
+    formato: "termica" | "carta"
+  ) => {
+    if (ids.length === 0) return;
+    setError(null);
+    try {
+      await abrirPdfEnPestanaApi(
+        `/api/inventario/equipos/etiquetas-lote-pdf?ids=${ids.join(",")}&formato=${formato}`
+      );
+      void cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudieron generar las etiquetas en lote."
+      );
+    }
+  };
 
   const toggleSeleccion = (id: number) => {
     setSeleccionados((prev) =>
@@ -320,15 +370,102 @@ export default function PaginaPreparaciones() {
             </option>
           ))}
         </select>
+        <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSoloPreparadosHoy((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                soloPreparadosHoy
+                  ? "border-emerald-600 bg-emerald-600 text-white"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              Preparados Hoy ({conteoPreparadosHoy})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoloSinEtiqueta((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                soloSinEtiqueta
+                  ? "border-amber-500 bg-amber-500 text-white"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              Sin Etiqueta Impresa ({conteoSinEtiqueta})
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={conteoPreparadosHoy === 0}
+              onClick={() => {
+                const params = new URLSearchParams({
+                  formato: "termica",
+                  fecha_revision: "hoy",
+                });
+                if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+                void abrirPdfEnPestanaApi(
+                  `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
+                ).then(() => void cargarDatos());
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#003566] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#001D3D] disabled:opacity-40 cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Imprimir Preparados Hoy (50×30mm)
+            </button>
+            <button
+              type="button"
+              disabled={conteoPreparadosHoy === 0}
+              onClick={() => {
+                const params = new URLSearchParams({
+                  formato: "carta",
+                  fecha_revision: "hoy",
+                });
+                if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+                void abrirPdfEnPestanaApi(
+                  `/api/inventario/equipos/etiquetas-lote-pdf?${params.toString()}`
+                ).then(() => void cargarDatos());
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#003566]/30 bg-white px-3 py-1.5 text-xs font-bold text-[#003566] hover:bg-[#003566] hover:text-white disabled:opacity-40 cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Preparados Hoy (Carta)
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Barra de acción masiva */}
       {seleccionados.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#003566]/30 bg-[#EDF3FA] px-5 py-3.5 shadow-xs">
-          <div className="text-sm font-bold text-[#001D3D]">
-            {seleccionados.length} equipo(s) seleccionado(s)
+          <div className="flex items-center gap-2 text-sm font-bold text-[#001D3D]">
+            <span>{seleccionados.length} equipo(s) seleccionado(s)</span>
+            <button
+              type="button"
+              onClick={() => setSeleccionados([])}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              Limpiar
+            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void imprimirEtiquetasLote(seleccionados, "termica")}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Imprimir Etiquetas 50×30mm ({seleccionados.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => void imprimirEtiquetasLote(seleccionados, "carta")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/40 bg-white px-3.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Etiquetas Carta ({seleccionados.length})
+            </button>
             <select
               value={estadoMasivo}
               onChange={(e) => setEstadoMasivo(e.target.value)}
@@ -353,7 +490,7 @@ export default function PaginaPreparaciones() {
               onClick={() =>
                 void aplicarCambioEstado(seleccionados, estadoMasivo, observacionMasiva)
               }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#003566] px-4 py-2 text-xs font-bold text-white hover:bg-[#001D3D] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#003566] px-4 py-2 text-xs font-bold text-white hover:bg-[#001D3D] disabled:opacity-50 cursor-pointer"
             >
               {procesando ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -566,8 +703,11 @@ export default function PaginaPreparaciones() {
       <ModalCargaMasivaPreparacion
         abierto={modalPrep28}
         alCerrar={() => setModalPrep28(false)}
-        alConfirmarExito={(msg) => {
+        alConfirmarExito={(msg, equiposIds) => {
           setExito(msg);
+          if (equiposIds && equiposIds.length > 0) {
+            setSeleccionados(equiposIds);
+          }
           void cargarDatos();
         }}
       />
