@@ -188,6 +188,18 @@ class RequisicionItemEntrada(BaseModel):
     serial: str | None = Field(default=None, max_length=100)
     sku_componente: str = Field(min_length=2, max_length=60)
     cantidad: int = Field(default=1, ge=1, le=20)
+    autorizar_ram_adicional: bool = False
+
+
+def _equipo_incluye_ram_en_costo_base(eq: Equipo) -> bool:
+    """Detecta equipos cargados al costo completo con su RAM de fábrica incluida (Opción B Guaparo)."""
+    lote = (getattr(eq, "lote_recepcion_codigo", "") or "").strip().upper()
+    nota = (getattr(eq, "nota", "") or "").upper()
+    if lote == "GUAPARO-297-OPCIONB-20261222" and "PRORRATEADO A 1.1.05.01: RAM-" not in nota:
+        return True
+    if "INCLUYE_RAM_COSTO_BASE" in nota:
+        return True
+    return False
 
 
 class RequisicionCrearEntrada(BaseModel):
@@ -299,6 +311,18 @@ def crear_requisicion_componentes(
             )
 
         sku_norm = item_in.sku_componente.strip().upper()
+        # Candado anti-duplicación de costo de RAM para equipos cargados con su RAM incluida en costo base
+        if sku_norm.startswith("RAM-") and _equipo_incluye_ram_en_costo_base(eq):
+            puede_autorizar = usuario_actual.rol in ROLES_APROBADORES_ALMACEN
+            if not (item_in.autorizar_ram_adicional and puede_autorizar):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Bloqueo anti-duplicación: el serial '{eq.serial}' ya incluye su RAM de fábrica en el costo base. "
+                        "No solicites RAM para evitar sumar el costo dos veces; si requiere reemplazo o expansión adicional, "
+                        "debe autorizarlo Encargado de Almacén, Administración o Dirección."
+                    ),
+                )
         # Verificar que el SKU no esté siendo solicitado desde dañados: debe existir en stock sano o catálogo/tabulador
         st_sano = (
             bd.query(StockComponentePonderado)
