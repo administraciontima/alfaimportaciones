@@ -172,6 +172,32 @@ def _normalizar_clave_columna(col: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", limpia).strip("_")
 
 
+def _desempaquetar_fila_mesh_compacta(d: dict[str, str], headers: list[str]) -> dict[str, str]:
+    """
+    Si el usuario pegó una salida de Mesh (separada por ';') dentro de la primera celda ('fecha')
+    de una planilla delimitada por ',' (ej. Excel en configuración regional de coma),
+    re-segmenta automáticamente esa celda en sus columnas correspondientes preservando columnas finales como Serial_Sistema.
+    """
+    primera_val = (d.get("fecha") or "").strip()
+    if primera_val.count(";") >= 4 and not (d.get("serial") or "").strip() and not (d.get("marca") or "").strip():
+        try:
+            partes = next(csv.reader([primera_val], delimiter=";"))
+        except Exception:
+            partes = primera_val.split(";")
+        if len(partes) >= 5:
+            nuevo = dict(d)
+            for idx_col, col_key in enumerate(headers):
+                if not col_key or idx_col >= len(partes):
+                    continue
+                val_celda = reparar_mojibake((partes[idx_col] or "").strip())
+                # No sobreescribir Serial_Sistema (u otra columna final) si ya venía informada fuera de la celda compacta
+                if col_key in ("serial_sistema", "serial_registrado", "serial_anterior") and (d.get(col_key) or "").strip():
+                    continue
+                nuevo[col_key] = val_celda
+            return nuevo
+    return d
+
+
 def _leer_archivo_preparacion(contenido: bytes, nombre_archivo: str) -> list[tuple[int, dict[str, str]]]:
     nombre_l = (nombre_archivo or "").lower()
     if nombre_l.endswith(".xlsx"):
@@ -191,7 +217,7 @@ def _leer_archivo_preparacion(contenido: bytes, nombre_archivo: str) -> list[tup
                     continue
                 val = row[i] if i < len(row) else None
                 d[col] = reparar_mojibake("" if val is None else str(val))
-            salida.append((idx, d))
+            salida.append((idx, _desempaquetar_fila_mesh_compacta(d, headers)))
         return salida
 
     # CSV: soportar UTF-8 con/sin BOM o Latin-1 y detectar delimitador ';' o ','
@@ -204,6 +230,7 @@ def _leer_archivo_preparacion(contenido: bytes, nombre_archivo: str) -> list[tup
     delimitador = ";" if primera_linea.count(";") >= primera_linea.count(",") and ";" in primera_linea else ","
 
     lector = csv.DictReader(io.StringIO(texto), delimiter=delimitador)
+    headers_csv = [_normalizar_clave_columna(k or "") for k in (lector.fieldnames or [])]
     salida = []
     for idx, row in enumerate(lector, start=2):
         if not row or not any((v or "").strip() for v in row.values()):
@@ -213,7 +240,7 @@ def _leer_archivo_preparacion(contenido: bytes, nombre_archivo: str) -> list[tup
             for k, v in row.items()
             if k is not None
         }
-        salida.append((idx, d))
+        salida.append((idx, _desempaquetar_fila_mesh_compacta(d, headers_csv)))
     return salida
 
 
