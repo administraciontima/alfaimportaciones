@@ -310,6 +310,15 @@ def _buscar_articulo_componente(
         if t_norm in hay_norm or (toks and all(tk in hay_norm for tk in toks)):
             candidatos.append(art)
 
+    # 3) Fallback NVMe -> M.2 cuando el catálogo genérico agrupa la capacidad bajo M.2 (ej. "NVME 128GB" -> SSD-128-ALL)
+    if not candidatos and "nvme" in toks:
+        toks_m2 = ["m2" if tk == "nvme" else tk for tk in toks]
+        for art in lista_articulos:
+            hay = _sin_tildes(f"{art.sku} {art.descripcion} {art.categoria or ''}").replace("m.2", "m2")
+            hay_norm = re.sub(r"\b(\d+)g\b", r"\1gb", hay)
+            if all(tk in hay_norm for tk in toks_m2):
+                candidatos.append(art)
+
     if not candidatos:
         return None
     if len(candidatos) == 1 or not stock_por_art_id:
@@ -428,6 +437,9 @@ def _analizar_lote_preparacion(
             or ""
         ).strip()
         serial_sistema_norm = normalizar_serial(serial_sistema_raw) if serial_sistema_raw else ""
+        # Ignorar textos genéricos tipo "SIN SERIAL" / "N/A" en Serial_Sistema para buscar por el Serial real de Mesh
+        if serial_sistema_norm in {"SINSERIAL", "NA", "NONE", "NINGUNO", "NO"}:
+            serial_sistema_norm = ""
 
         serial_busqueda = serial_sistema_norm or serial_norm
         equipo = mapa_equipos.get(serial_busqueda) if serial_busqueda else None
