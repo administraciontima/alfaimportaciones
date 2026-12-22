@@ -67,7 +67,6 @@ COLUMNAS_PREPARACION_28: list[str] = [
     "Marca",
     "Modelo",
     "Serial",
-    "Serial_Corregido",
     "Windows",
     "Licencia_BIOS",
     "Procesador",
@@ -93,6 +92,8 @@ COLUMNAS_PREPARACION_28: list[str] = [
     "Repuesto_Faltante",
     "Prioridad",
     "Observaciones_Tecnico",
+    # 4. Corrección de Serial registrado en sistema (opcional, al final para no alterar orden Mesh)
+    "Serial_Sistema",
 ]
 
 PARES_COMPONENTES: list[tuple[str, str, str]] = [
@@ -306,9 +307,10 @@ def _analizar_lote_preparacion(
 
     seriales_archivo: list[str] = []
     for _, raw in filas_crudas:
-        s_raw = raw.get("serial", "").strip()
-        if s_raw:
-            seriales_archivo.append(normalizar_serial(s_raw))
+        for k_ser in ("serial", "serial_sistema", "serial_registrado", "serial_anterior"):
+            s_raw = (raw.get(k_ser) or "").strip()
+            if s_raw:
+                seriales_archivo.append(normalizar_serial(s_raw))
 
     equipos_db = (
         bd.query(Equipo)
@@ -339,42 +341,69 @@ def _analizar_lote_preparacion(
 
         serial_raw = raw.get("serial", "").strip()
         serial_norm = normalizar_serial(serial_raw) if serial_raw else ""
-        equipo = mapa_equipos.get(serial_norm) if serial_norm else None
+
+        # Columna opcional al final (Col 29: Serial_Sistema) para no alterar el orden de Mesh:
+        # Si viene Serial_Sistema, se busca el equipo por Serial_Sistema y se actualiza al Serial real de Mesh.
+        serial_sistema_raw = (
+            raw.get("serial_sistema")
+            or raw.get("serial_registrado")
+            or raw.get("serial_anterior")
+            or ""
+        ).strip()
+        serial_sistema_norm = normalizar_serial(serial_sistema_raw) if serial_sistema_raw else ""
+
+        serial_busqueda = serial_sistema_norm or serial_norm
+        equipo = mapa_equipos.get(serial_busqueda) if serial_busqueda else None
 
         if not serial_norm:
             errores.append("Falta el campo obligatorio 'Serial'.")
         elif equipo is None:
-            errores.append(f"El serial '{serial_norm}' no existe en el inventario.")
+            if serial_sistema_norm:
+                errores.append(
+                    f"El Serial_Sistema '{serial_sistema_norm}' no existe en el inventario."
+                )
+            else:
+                errores.append(f"El serial '{serial_norm}' no existe en el inventario.")
         elif equipo.estado in {EstadoEquipo.VENDIDO.value, EstadoEquipo.EN_TRANSITO.value}:
-            errores.append(f"El equipo '{serial_norm}' está en estado '{equipo.estado}' y no puede prepararse.")
+            errores.append(
+                f"El equipo '{serial_busqueda}' está en estado '{equipo.estado}' y no puede prepararse."
+            )
 
-        serial_corr_raw = (
-            raw.get("serial_corregido")
-            or raw.get("nuevo_serial")
-            or raw.get("serial_nuevo")
-            or raw.get("serial_real")
-            or ""
-        ).strip()
+        # Determinar si hay corrección de serial (ya sea vía Serial_Sistema al final o alias Serial_Corregido)
         serial_corregido = ""
-        if serial_corr_raw:
-            cand_corr = normalizar_serial(serial_corr_raw)
-            if cand_corr and cand_corr != serial_norm:
-                if cand_corr in seriales_corregidos_vistos:
-                    errores.append(f"Serial_Corregido '{cand_corr}' está repetido en otra fila del mismo archivo.")
-                elif equipo is not None:
-                    existe_otro = (
-                        bd.query(Equipo.id)
-                        .filter(Equipo.serial == cand_corr, Equipo.id != equipo.id)
-                        .first()
+        cand_corr = ""
+        if serial_sistema_norm and serial_norm and serial_norm != serial_sistema_norm:
+            cand_corr = serial_norm
+        else:
+            serial_corr_raw = (
+                raw.get("serial_corregido")
+                or raw.get("nuevo_serial")
+                or raw.get("serial_nuevo")
+                or raw.get("serial_real")
+                or ""
+            ).strip()
+            if serial_corr_raw:
+                c_tmp = normalizar_serial(serial_corr_raw)
+                if c_tmp and c_tmp != serial_busqueda:
+                    cand_corr = c_tmp
+
+        if cand_corr:
+            if cand_corr in seriales_corregidos_vistos:
+                errores.append(f"El serial nuevo '{cand_corr}' está repetido en otra fila del mismo archivo.")
+            elif equipo is not None:
+                existe_otro = (
+                    bd.query(Equipo.id)
+                    .filter(Equipo.serial == cand_corr, Equipo.id != equipo.id)
+                    .first()
+                )
+                if existe_otro is not None:
+                    errores.append(
+                        f"El serial '{cand_corr}' ya pertenece a otro equipo en el sistema."
                     )
-                    if existe_otro is not None:
-                        errores.append(
-                            f"Serial_Corregido '{cand_corr}' ya pertenece a otro equipo en el sistema."
-                        )
-                    else:
-                        serial_corregido = cand_corr
-                        seriales_corregidos_vistos.add(cand_corr)
-                        advertencias.append(f"Serial se corregirá: {serial_norm} → {cand_corr}")
+                else:
+                    serial_corregido = cand_corr
+                    seriales_corregidos_vistos.add(cand_corr)
+                    advertencias.append(f"Serial se corregirá: {equipo.serial} → {cand_corr}")
 
         marca = raw.get("marca", "").strip()
         modelo = raw.get("modelo", "").strip()
@@ -519,14 +548,13 @@ def descargar_plantilla_preparacion_28(
     formato: str = Query(default="xlsx"),
     _usuario: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
 ) -> StreamingResponse:
-    """Descarga la plantilla oficial (.xlsx o .csv) para Revisión y Preparación de Equipos (incluye Serial_Corregido)."""
+    """Descarga la plantilla oficial (.xlsx o .csv) para Revisión y Preparación de Equipos (28 cols Mesh + Serial_Sistema al final)."""
     fila_ejemplo_ok = [
         obtener_fecha_hoy().isoformat(),
         "Técnico Taller",
         "Dell",
         "Latitude 5420",
         "SN-EJEMPLO-001",
-        "",
         "Windows 11 Pro",
         "OEM Digital",
         "Intel Core i5-1145G7",
@@ -537,14 +565,14 @@ def descargar_plantilla_preparacion_28(
         "AA:BB:CC:11:22:33",
         "", "", "SSD-256GB", "Almacén Guaparo Norte", "", "", "", "", "", "", "", "",
         "", "", "Equipo probado y listo para tienda",
+        "",
     ]
     fila_ejemplo_inc = [
         obtener_fecha_hoy().isoformat(),
         "Técnico Taller",
         "Dell",
         "Latitude 3190",
-        "SIN-SERIAL-F59",
-        "SN-REAL-CORREGIDO-002",
+        "SN-REAL-MESH-002",
         "Windows 11 Pro",
         "OEM Digital",
         "Intel Pentium N5030",
@@ -555,6 +583,7 @@ def descargar_plantilla_preparacion_28(
         "AA:BB:CC:44:55:66",
         "", "", "", "", "", "", "", "", "", "", "", "",
         "Batería Dell 3190, Teclado US", "ALTA", "Batería inflada y 3 teclas sin respuesta",
+        "SIN-SERIAL-F59",
     ]
 
     if formato.strip().lower() == "csv":
@@ -579,10 +608,10 @@ def descargar_plantilla_preparacion_28(
     font_h = Font(color="FFFFFF", bold=True, size=10)
     for idx, col_nombre in enumerate(COLUMNAS_PREPARACION_28, 1):
         c = ws.cell(row=1, column=idx)
-        c.fill = fill_corr if col_nombre == "Serial_Corregido" else fill_h
+        c.fill = fill_corr if col_nombre == "Serial_Sistema" else fill_h
         c.font = font_h
         c.alignment = Alignment(horizontal="center", vertical="center")
-        ws.column_dimensions[c.column_letter].width = 24 if col_nombre == "Serial_Corregido" else 22
+        ws.column_dimensions[c.column_letter].width = 24 if col_nombre == "Serial_Sistema" else 22
     ws.append(fila_ejemplo_ok)
     ws.append(fila_ejemplo_inc)
 
