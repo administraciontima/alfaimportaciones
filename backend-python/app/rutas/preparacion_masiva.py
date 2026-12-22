@@ -234,10 +234,29 @@ def _parsear_cantidad_y_termino(texto: str) -> tuple[int, str]:
     return 1, s
 
 
+def _sin_tildes(texto: str) -> str:
+    s = (texto or "").strip().lower()
+    for a, b in {"á": "a", "é": "e", "í": "i", "ó": "o", "ú": "u", "ü": "u", "ñ": "n"}.items():
+        s = s.replace(a, b)
+    return s
+
+
+def _tokens_busqueda(texto: str) -> list[str]:
+    limpio = _sin_tildes(texto)
+    # Normalizar abreviaturas comunes (8g -> 8gb, 4g -> 4gb, 16g -> 16gb, m2 -> m.2)
+    limpio = re.sub(r"\b(\d+)g\b", r"\1gb", limpio)
+    limpio = limpio.replace("m.2", "m2")
+    raw_toks = [t for t in re.split(r"[^a-z0-9]+", limpio) if t]
+    stop = {"de", "para", "la", "el", "en", "con", "por", "laptop", "disco", "memoria"}
+    toks = [t for t in raw_toks if t not in stop]
+    return toks or raw_toks
+
+
 def _buscar_articulo_componente(
     termino: str,
     mapa_sku: dict[str, CatalogoArticulo],
     lista_articulos: list[CatalogoArticulo],
+    stock_por_art_id: dict[int, int] | None = None,
 ) -> CatalogoArticulo | None:
     t_limpio = termino.strip()
     if not t_limpio:
@@ -248,14 +267,30 @@ def _buscar_articulo_componente(
         sku_cand = t_limpio.upper()
     if sku_cand in mapa_sku:
         return mapa_sku[sku_cand]
-    t_lower = t_limpio.lower()
+
+    t_norm = _sin_tildes(t_limpio)
+    # 1) Coincidencia exacta por descripción sin tildes
     for art in lista_articulos:
-        if art.descripcion.strip().lower() == t_lower:
+        if _sin_tildes(art.descripcion) == t_norm:
             return art
+
+    # 2) Coincidencia por subcadena o por todos los tokens en cualquier orden (sin tildes)
+    toks = _tokens_busqueda(t_limpio)
+    candidatos: list[CatalogoArticulo] = []
     for art in lista_articulos:
-        if t_lower in art.descripcion.lower() or t_lower in art.sku.lower():
-            return art
-    return None
+        hay = _sin_tildes(f"{art.sku} {art.descripcion} {art.categoria or ''}").replace("m.2", "m2")
+        hay_norm = re.sub(r"\b(\d+)g\b", r"\1gb", hay)
+        if t_norm in hay_norm or (toks and all(tk in hay_norm for tk in toks)):
+            candidatos.append(art)
+
+    if not candidatos:
+        return None
+    if len(candidatos) == 1 or not stock_por_art_id:
+        return candidatos[0]
+    # Si hay varios candidatos compatibles (ej. "SSD 256GB" -> SSD-256-ALL vs SSD-256-NVME vs SSD-256-M2SATA),
+    # priorizar el que tenga mayor stock disponible en el almacén seleccionado.
+    candidatos.sort(key=lambda a: stock_por_art_id.get(a.id, 0), reverse=True)
+    return candidatos[0]
 
 
 def _buscar_sucursal(
@@ -437,7 +472,15 @@ def _analizar_lote_preparacion(
                         f"{etiqueta_par}: almacén '{val_alm}' no encontrado."
                     )
                     continue
-                art = _buscar_articulo_componente(termino_comp, mapa_sku, articulos)
+                # Pre-calcular stock por artículo en la sucursal destino para desambiguar SKUs genéricos (ej. "SSD 256GB")
+                stock_suc: dict[int, int] = {}
+                for a_cand in articulos:
+                    ck_s = (a_cand.id, suc_id)
+                    if ck_s not in stock_cache:
+                        stock_cache[ck_s] = calcular_stock_componente(bd, a_cand.id, suc_id)
+                    stock_suc[a_cand.id] = max(0, stock_cache[ck_s] - consumo_acumulado[ck_s])
+
+                art = _buscar_articulo_componente(termino_comp, mapa_sku, articulos, stock_por_art_id=stock_suc)
                 if art is None:
                     errores.append(
                         f"{etiqueta_par}: componente '{termino_comp}' no encontrado en el catálogo."
@@ -460,6 +503,20 @@ def _analizar_lote_preparacion(
                 if art.precios:
                     precios_ord = sorted(art.precios, key=lambda p: (p.fecha_vigencia, p.id), reverse=True)
                     costo_unit = Decimal(precios_ord[0].costo_referencia_usd or 0)
+                if costo_unit <= 0:
+                    from app.modelos_logistica import StockComponentePonderado
+                    st_pond = (
+                        bd.query(StockComponentePonderado)
+                        .filter(
+                            StockComponentePonderado.sku == art.sku,
+                            StockComponentePonderado.sucursal_id == suc_id,
+                        )
+                        .first()
+                    )
+                    if st_pond and Decimal(str(st_pond.costo_promedio_usd or 0)) > 0:
+                        costo_unit = Decimal(str(st_pond.costo_promedio_usd)).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
                 costo_total = (costo_unit * cant_comp).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
                 componentes_fila.append(
