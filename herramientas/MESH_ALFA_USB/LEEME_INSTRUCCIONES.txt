@@ -1,0 +1,37 @@
+=================================================================
+  MESH ALFA - INSTRUCCIONES PARA PENDRIVE DE PREPARACION
+=================================================================
+
+1. INSTALACION EN EL PENDRIVE
+   Copia esta carpeta completa (EJECUTAR_MESH_ALFA.bat y mesh_alfa.ps1)
+   en la raiz de tu pendrive USB.
+
+2. COMO USARLO EN CADA LAPTOP PREPARADA
+   a) Conecta el pendrive a la laptop (con Windows encendido).
+   b) Abre el pendrive y haz doble clic en:
+        EJECUTAR_MESH_ALFA.bat
+   c) El programa detecta automaticamente:
+        - Marca, Modelo (incluyendo nombre real Lenovo ThinkPad/Yoga)
+        - Serial de BIOS
+        - Windows y Clave OEM de BIOS
+        - Procesador y Tarjeta Grafica
+        - RAM instalada en placa (modulos, velocidad, DDR3/DDR4)
+        - Disco interno (ignora automaticamente el pendrive USB)
+        - Salud real de la bateria (% actual vs fabrica)
+        - Direccion MAC
+   d) Responde el menu rapido (10 segundos):
+        - Nombre del tecnico (lo recuerda automaticamente para las siguientes laptops)
+        - RAM agregada del inventario (por numero: 1=8GB DDR4, etc.)
+        - Disco agregado del inventario (por numero: 1=128GB M.2, 2=256GB M.2, etc.)
+        - Almacen (Enter = DEPOSITO por defecto)
+        - Si tiene incidencias o falta repuesto (Enter = No, pasa a LISTO)
+        - Serial_Sistema: dejar en BLANCO si el serial ya esta bien en el sistema;
+          solo llenar si en el sistema tenia un serial diferente o SIN-SERIAL-Fxxx.
+
+3. SUBIR AL SISTEMA ALFA ADMIN
+   Al terminar tu jornada (o lote), conecta el pendrive a tu PC y sube
+   directamente el archivo generado:
+        preparaciones_alfa_AAAA-MM-DD.csv
+   en el sistema: Logistica -> Preparacion Masiva (28/29 Columnas).
+   NO necesitas abrirlo ni convertirlo en Excel: ya viene separado
+   en sus 29 columnas exactas con los SKUs oficiales.
