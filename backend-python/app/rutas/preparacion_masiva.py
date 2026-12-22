@@ -67,6 +67,7 @@ COLUMNAS_PREPARACION_28: list[str] = [
     "Marca",
     "Modelo",
     "Serial",
+    "Serial_Corregido",
     "Windows",
     "Licencia_BIOS",
     "Procesador",
@@ -322,6 +323,8 @@ def _analizar_lote_preparacion(
     # Control de consumo acumulado en memoria para validar stock real del lote
     consumo_acumulado: dict[tuple[int, int], int] = defaultdict(int)
     stock_cache: dict[tuple[int, int], int] = {}
+    seriales_corregidos_vistos: set[str] = set()
+    total_seriales_corregidos = 0
 
     filas_resultado: list[dict[str, Any]] = []
     total_listos = 0
@@ -344,6 +347,34 @@ def _analizar_lote_preparacion(
             errores.append(f"El serial '{serial_norm}' no existe en el inventario.")
         elif equipo.estado in {EstadoEquipo.VENDIDO.value, EstadoEquipo.EN_TRANSITO.value}:
             errores.append(f"El equipo '{serial_norm}' está en estado '{equipo.estado}' y no puede prepararse.")
+
+        serial_corr_raw = (
+            raw.get("serial_corregido")
+            or raw.get("nuevo_serial")
+            or raw.get("serial_nuevo")
+            or raw.get("serial_real")
+            or ""
+        ).strip()
+        serial_corregido = ""
+        if serial_corr_raw:
+            cand_corr = normalizar_serial(serial_corr_raw)
+            if cand_corr and cand_corr != serial_norm:
+                if cand_corr in seriales_corregidos_vistos:
+                    errores.append(f"Serial_Corregido '{cand_corr}' está repetido en otra fila del mismo archivo.")
+                elif equipo is not None:
+                    existe_otro = (
+                        bd.query(Equipo.id)
+                        .filter(Equipo.serial == cand_corr, Equipo.id != equipo.id)
+                        .first()
+                    )
+                    if existe_otro is not None:
+                        errores.append(
+                            f"Serial_Corregido '{cand_corr}' ya pertenece a otro equipo en el sistema."
+                        )
+                    else:
+                        serial_corregido = cand_corr
+                        seriales_corregidos_vistos.add(cand_corr)
+                        advertencias.append(f"Serial se corregirá: {serial_norm} → {cand_corr}")
 
         marca = raw.get("marca", "").strip()
         modelo = raw.get("modelo", "").strip()
@@ -435,6 +466,8 @@ def _analizar_lote_preparacion(
                 total_listos += 1
             total_requisiciones += len(repuestos_lista)
             total_componentes += len(componentes_fila)
+            if serial_corregido:
+                total_seriales_corregidos += 1
         else:
             total_errores += 1
 
@@ -444,6 +477,7 @@ def _analizar_lote_preparacion(
                 "valida": es_valida,
                 "equipo_id": equipo.id if equipo else None,
                 "serial": serial_norm,
+                "serial_corregido": serial_corregido,
                 "marca_modelo": marca_modelo,
                 "tecnico": tecnico,
                 "fecha": fecha_txt,
@@ -474,6 +508,7 @@ def _analizar_lote_preparacion(
             "pasan_a_incidencia": total_incidencia,
             "total_componentes_a_descontar": total_componentes,
             "total_requisiciones_a_crear": total_requisiciones,
+            "total_seriales_corregidos": total_seriales_corregidos,
         },
         "filas": filas_resultado,
     }
@@ -484,13 +519,14 @@ def descargar_plantilla_preparacion_28(
     formato: str = Query(default="xlsx"),
     _usuario: Usuario = Depends(requerir_roles(*ROLES_PREPARACION_MASIVA)),
 ) -> StreamingResponse:
-    """Descarga la plantilla oficial de 28 columnas (.xlsx o .csv) para Revisión y Preparación de Equipos."""
+    """Descarga la plantilla oficial (.xlsx o .csv) para Revisión y Preparación de Equipos (incluye Serial_Corregido)."""
     fila_ejemplo_ok = [
         obtener_fecha_hoy().isoformat(),
         "Técnico Taller",
         "Dell",
         "Latitude 5420",
         "SN-EJEMPLO-001",
+        "",
         "Windows 11 Pro",
         "OEM Digital",
         "Intel Core i5-1145G7",
@@ -507,7 +543,8 @@ def descargar_plantilla_preparacion_28(
         "Técnico Taller",
         "Dell",
         "Latitude 3190",
-        "SN-EJEMPLO-002",
+        "SIN-SERIAL-F59",
+        "SN-REAL-CORREGIDO-002",
         "Windows 11 Pro",
         "OEM Digital",
         "Intel Pentium N5030",
@@ -538,13 +575,14 @@ def descargar_plantilla_preparacion_28(
     ws.title = "Preparacion_Equipos"
     ws.append(COLUMNAS_PREPARACION_28)
     fill_h = PatternFill(start_color="003566", end_color="003566", fill_type="solid")
+    fill_corr = PatternFill(start_color="B45309", end_color="B45309", fill_type="solid")
     font_h = Font(color="FFFFFF", bold=True, size=10)
-    for idx in range(1, len(COLUMNAS_PREPARACION_28) + 1):
+    for idx, col_nombre in enumerate(COLUMNAS_PREPARACION_28, 1):
         c = ws.cell(row=1, column=idx)
-        c.fill = fill_h
+        c.fill = fill_corr if col_nombre == "Serial_Corregido" else fill_h
         c.font = font_h
         c.alignment = Alignment(horizontal="center", vertical="center")
-        ws.column_dimensions[c.column_letter].width = 22
+        ws.column_dimensions[c.column_letter].width = 24 if col_nombre == "Serial_Corregido" else 22
     ws.append(fila_ejemplo_ok)
     ws.append(fila_ejemplo_inc)
 
@@ -626,6 +664,15 @@ async def confirmar_carga_masiva_preparacion(
             ficha = fila["ficha_tecnica"]
             estado_anterior = eq.estado
             estado_destino = fila["estado_destino"]
+
+            serial_corr = (fila.get("serial_corregido") or "").strip()
+            if serial_corr and serial_corr != eq.serial:
+                serial_ant = eq.serial
+                eq.serial_provisional_anterior = serial_ant
+                eq.serial = serial_corr
+                eq.serial_provisional = False
+                nota_corr = f"Serial corregido en preparación ({hoy.isoformat()}): {serial_ant} → {serial_corr}"
+                eq.nota = f"{eq.nota} | {nota_corr}".strip(" |") if eq.nota else nota_corr
 
             if fila["marca_modelo"]:
                 eq.modelo = fila["marca_modelo"][:160]
