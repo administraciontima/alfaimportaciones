@@ -301,7 +301,7 @@ if ($AutoTest) {
     $discoAgr = Ask-Menu "2) DISCO AGREGADO del inventario:" @(
         @{ Key="0"; Label="Ninguno (ya traia disco)"; Value="" },
         @{ Key="1"; Label="SSD M.2 128GB       (SSD-128-ALL)"; Value="SSD-128-ALL" },
-        @{ Key="2"; Label="SSD M.2 256GB       (SSD-256-ALL)"; Value="SSD-256-ALL" },
+        @{ Key="2"; Label="SSD M.2 SATA 256GB  (SSD-256-M2SATA)"; Value="SSD-256-M2SATA" },
         @{ Key="3"; Label="SSD M.2 NVMe 256GB  (SSD-256-NVME)"; Value="SSD-256-NVME" },
         @{ Key="4"; Label="SSD SATA 2.5 256GB  (SSD-256-SATA)"; Value="SSD-256-SATA" },
         @{ Key="5"; Label="SSD M.2 512GB       (SSD-512-ALL)"; Value="SSD-512-ALL" },

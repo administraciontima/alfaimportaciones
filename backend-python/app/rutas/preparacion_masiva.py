@@ -270,9 +270,9 @@ def _sin_tildes(texto: str) -> str:
 
 def _tokens_busqueda(texto: str) -> list[str]:
     limpio = _sin_tildes(texto)
-    # Normalizar abreviaturas comunes (8g -> 8gb, 4g -> 4gb, 16g -> 16gb, m2 -> m.2)
+    # Normalizar abreviaturas comunes (8g -> 8gb, 4g -> 4gb, 16g -> 16gb, m2 -> m.2, 2.5 -> 2p5)
     limpio = re.sub(r"\b(\d+)g\b", r"\1gb", limpio)
-    limpio = limpio.replace("m.2", "m2")
+    limpio = limpio.replace("m.2", "m2").replace("2.5", "2p5")
     raw_toks = [t for t in re.split(r"[^a-z0-9]+", limpio) if t]
     stop = {"de", "para", "la", "el", "en", "con", "por", "laptop", "disco", "memoria"}
     toks = [t for t in raw_toks if t not in stop]
@@ -305,7 +305,7 @@ def _buscar_articulo_componente(
     toks = _tokens_busqueda(t_limpio)
     candidatos: list[CatalogoArticulo] = []
     for art in lista_articulos:
-        hay = _sin_tildes(f"{art.sku} {art.descripcion} {art.categoria or ''}").replace("m.2", "m2")
+        hay = _sin_tildes(f"{art.sku} {art.descripcion} {art.categoria or ''}").replace("m.2", "m2").replace("2.5", "2p5")
         hay_norm = re.sub(r"\b(\d+)g\b", r"\1gb", hay)
         if t_norm in hay_norm or (toks and all(tk in hay_norm for tk in toks)):
             candidatos.append(art)
@@ -314,7 +314,7 @@ def _buscar_articulo_componente(
     if not candidatos and "nvme" in toks:
         toks_m2 = ["m2" if tk == "nvme" else tk for tk in toks]
         for art in lista_articulos:
-            hay = _sin_tildes(f"{art.sku} {art.descripcion} {art.categoria or ''}").replace("m.2", "m2")
+            hay = _sin_tildes(f"{art.sku} {art.descripcion} {art.categoria or ''}").replace("m.2", "m2").replace("2.5", "2p5")
             hay_norm = re.sub(r"\b(\d+)g\b", r"\1gb", hay)
             if all(tk in hay_norm for tk in toks_m2):
                 candidatos.append(art)
