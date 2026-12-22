@@ -302,13 +302,28 @@ def _buscar_sucursal(
     if not n:
         fb = next((s for s in sucursales if s.id == fallback_id), None)
         return fallback_id, (fb.nombre if fb else f"Sucursal #{fallback_id}"), True
-    n_low = n.lower()
+    n_low = _sin_tildes(n)
     for s in sucursales:
-        if s.nombre.strip().lower() == n_low:
+        if _sin_tildes(s.nombre) == n_low:
             return s.id, s.nombre, True
     for s in sucursales:
-        if n_low in s.nombre.lower() or s.nombre.lower() in n_low:
+        s_low = _sin_tildes(s.nombre)
+        if n_low in s_low or s_low in n_low:
             return s.id, s.nombre, True
+    # Alias operativos frecuentes usados en taller/Mesh
+    alias_deposito = ("deposito", "almacen", "guaparo", "alm-01", "alm01", "central", "bodega", "taller")
+    if any(a in n_low for a in alias_deposito):
+        dep = next((s for s in sucursales if "guaparo" in _sin_tildes(s.nombre) or s.id == 1), None)
+        if dep is not None:
+            return dep.id, dep.nombre, True
+    if any(a in n_low for a in ("alfa", "t38", "t-38")):
+        alfa = next((s for s in sucursales if "alfa" in _sin_tildes(s.nombre) or "t38" in _sin_tildes(s.nombre)), None)
+        if alfa is not None:
+            return alfa.id, alfa.nombre, True
+    if any(a in n_low for a in ("infot", "v30", "v31")):
+        infot = next((s for s in sucursales if "infot" in _sin_tildes(s.nombre) or "v30" in _sin_tildes(s.nombre)), None)
+        if infot is not None:
+            return infot.id, infot.nombre, True
     return fallback_id, n, False
 
 
