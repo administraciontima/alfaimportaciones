@@ -68,6 +68,9 @@ export default function PaginaTraslados() {
   const [modalCrear, setModalCrear] = useState(false);
   const [tabModal, setTabModal] = useState<"equipos" | "componentes">("equipos");
   const [busquedaModal, setBusquedaModal] = useState("");
+  const [filtroEstadoModal, setFiltroEstadoModal] = useState<
+    "LISTO" | "POR_PREPARAR" | "POR_INCIDENCIA" | "TODOS"
+  >("LISTO");
   const [origenId, setOrigenId] = useState("");
   const [destinoId, setDestinoId] = useState("");
   const [equiposSeleccionados, setEquiposSeleccionados] = useState<number[]>(
@@ -158,15 +161,52 @@ export default function PaginaTraslados() {
     [componentesCantidades]
   );
 
+  const conteoEstadosModal = useMemo(() => {
+    let listo = 0;
+    let porPreparar = 0;
+    let incidencia = 0;
+    for (const eq of equiposDisponibles) {
+      const est = (eq.estado || "").toUpperCase();
+      if (est === "LISTO" || est === "DISPONIBLE") listo += 1;
+      else if (est === "POR_PREPARAR" || est === "EN_PREPARACION" || est === "EN_REVISION") porPreparar += 1;
+      else if (est === "POR_INCIDENCIA" || est === "INCIDENCIA") incidencia += 1;
+    }
+    return {
+      LISTO: listo,
+      POR_PREPARAR: porPreparar,
+      POR_INCIDENCIA: incidencia,
+      TODOS: equiposDisponibles.length,
+    };
+  }, [equiposDisponibles]);
+
   const equiposModalFiltrados = useMemo(() => {
     const q = busquedaModal.trim().toLowerCase();
-    if (!q) return equiposDisponibles;
-    return equiposDisponibles.filter((eq) =>
-      `${eq.serial} ${eq.modelo} ${eq.configuracion || ""} ${eq.estado}`
+    return equiposDisponibles.filter((eq) => {
+      const est = (eq.estado || "").toUpperCase();
+      if (filtroEstadoModal === "LISTO" && est !== "LISTO" && est !== "DISPONIBLE") {
+        return false;
+      }
+      if (
+        filtroEstadoModal === "POR_PREPARAR" &&
+        est !== "POR_PREPARAR" &&
+        est !== "EN_PREPARACION" &&
+        est !== "EN_REVISION"
+      ) {
+        return false;
+      }
+      if (
+        filtroEstadoModal === "POR_INCIDENCIA" &&
+        est !== "POR_INCIDENCIA" &&
+        est !== "INCIDENCIA"
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return `${eq.serial} ${eq.modelo} ${eq.configuracion || ""} ${eq.estado}`
         .toLowerCase()
-        .includes(q)
-    );
-  }, [equiposDisponibles, busquedaModal]);
+        .includes(q);
+    });
+  }, [equiposDisponibles, busquedaModal, filtroEstadoModal]);
 
   const componentesModalFiltrados = useMemo(() => {
     const q = busquedaModal.trim().toLowerCase();
@@ -755,6 +795,47 @@ export default function PaginaTraslados() {
                     className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#003566]/30 focus:border-[#003566]"
                   />
                 </div>
+                {tabModal === "equipos" && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        {
+                          key: "LISTO" as const,
+                          label: `Solo Disponibles (${conteoEstadosModal.LISTO})`,
+                          activeCls: "bg-emerald-600 text-white border-emerald-600",
+                        },
+                        {
+                          key: "POR_PREPARAR" as const,
+                          label: `Por Preparar (${conteoEstadosModal.POR_PREPARAR})`,
+                          activeCls: "bg-amber-500 text-white border-amber-500",
+                        },
+                        {
+                          key: "POR_INCIDENCIA" as const,
+                          label: `Incidencias (${conteoEstadosModal.POR_INCIDENCIA})`,
+                          activeCls: "bg-rose-600 text-white border-rose-600",
+                        },
+                        {
+                          key: "TODOS" as const,
+                          label: `Todos (${conteoEstadosModal.TODOS})`,
+                          activeCls: "bg-[#003566] text-white border-[#003566]",
+                        },
+                      ]
+                    ).map((btn) => (
+                      <button
+                        key={btn.key}
+                        type="button"
+                        onClick={() => setFiltroEstadoModal(btn.key)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                          filtroEstadoModal === btn.key
+                            ? btn.activeCls
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {tabModal === "equipos" ? (
@@ -762,33 +843,44 @@ export default function PaginaTraslados() {
                   {equiposModalFiltrados.length === 0 ? (
                     <p className="text-xs text-slate-500 p-2">
                       {origenId
-                        ? "No hay equipos disponibles que coincidan con el filtro."
+                        ? "No hay equipos que coincidan con el filtro seleccionado."
                         : "Selecciona una sucursal de origen para ver el inventario disponible."}
                     </p>
                   ) : (
-                    equiposModalFiltrados.map((eq) => (
-                      <label
-                        key={eq.id}
-                        className="flex items-center gap-2 text-xs p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={equiposSeleccionados.includes(eq.id)}
-                          onChange={() =>
-                            setEquiposSeleccionados((prev) =>
-                              prev.includes(eq.id)
-                                ? prev.filter((x) => x !== eq.id)
-                                : [...prev, eq.id]
-                            )
-                          }
-                        />
-                        <span className="font-mono font-bold">{eq.serial}</span>
-                        <span className="text-slate-600">{eq.modelo}</span>
-                        <span className="ml-auto text-[10px] font-bold text-slate-500">
-                          {eq.estado}
-                        </span>
-                      </label>
-                    ))
+                    equiposModalFiltrados.map((eq) => {
+                      const estUp = (eq.estado || "").toUpperCase();
+                      const badgeCls =
+                        estUp === "LISTO" || estUp === "DISPONIBLE"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : estUp === "POR_INCIDENCIA" || estUp === "INCIDENCIA"
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-amber-50 text-amber-700 border-amber-200";
+                      return (
+                        <label
+                          key={eq.id}
+                          className="flex items-center gap-2 text-xs p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={equiposSeleccionados.includes(eq.id)}
+                            onChange={() =>
+                              setEquiposSeleccionados((prev) =>
+                                prev.includes(eq.id)
+                                  ? prev.filter((x) => x !== eq.id)
+                                  : [...prev, eq.id]
+                              )
+                            }
+                          />
+                          <span className="font-mono font-bold">{eq.serial}</span>
+                          <span className="text-slate-600">{eq.modelo}</span>
+                          <span
+                            className={`ml-auto px-1.5 py-0.5 rounded border text-[10px] font-bold ${badgeCls}`}
+                          >
+                            {eq.estado}
+                          </span>
+                        </label>
+                      );
+                    })
                   )}
                 </div>
               ) : (
