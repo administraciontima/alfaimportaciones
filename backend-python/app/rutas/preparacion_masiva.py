@@ -132,6 +132,30 @@ PATRONES_USB_DIAGNOSTICO: tuple[str, ...] = (
 
 ORDEN_PRIORIDAD = {"ALTA": 1, "MEDIA": 2, "BAJA": 3}
 
+PATRON_GPU_DEDICADA = re.compile(
+    r"\b(NVIDIA|GEFORCE|QUADRO|RTX|GTX|MX\s?[1-5]\d0|RADEON\s+(PRO|RX|R[579]|HD\s+[789]\d{3}|5[3456]\d|6[0-9]{2,3})|FIREPRO|INTEL\s+ARC|T[56]00|T1000|T2000|P520|P620|P1000|P2000|A500|A1000|A2000)\b",
+    re.IGNORECASE,
+)
+
+
+def _detectar_gpu_dedicada(gpu_texto: str) -> tuple[bool, str]:
+    """Detecta si el Mesh reporta una tarjeta gráfica dedicada y devuelve (es_dedicada, nombre_gpu_dedicada)."""
+    if not gpu_texto:
+        return False, ""
+    partes = [p.strip() for p in re.split(r"[|;,]+", gpu_texto) if p.strip()]
+    for p in partes:
+        if PATRON_GPU_DEDICADA.search(p):
+            return True, p
+    return False, ""
+
+
+def _limpiar_marca_modelo_mesh(marca: str, modelo: str) -> tuple[str, str]:
+    m_clean = re.sub(r"\bInc\.?\b", "", (marca or ""), flags=re.IGNORECASE).strip().upper()
+    mod_clean = re.sub(r"\b(Dell|HP|Hewlett-Packard)\s+Inc\.?\s*", "", (modelo or ""), flags=re.IGNORECASE).strip()
+    if m_clean and mod_clean.upper().startswith(f"{m_clean} "):
+        mod_clean = mod_clean[len(m_clean):].strip()
+    return m_clean, mod_clean
+
 
 def _ahora_caracas() -> datetime:
     return datetime.now(ZoneInfo(configuracion.ZONA_HORARIA))
@@ -599,6 +623,22 @@ def _analizar_lote_preparacion(
             EstadoEquipo.POR_INCIDENCIA.value if repuestos_lista else EstadoEquipo.LISTO.value
         )
 
+        marca_raw = raw.get("marca", "").strip()
+        modelo_raw = raw.get("modelo", "").strip()
+        marca_limpia, modelo_limpio = _limpiar_marca_modelo_mesh(marca_raw, modelo_raw)
+
+        # Detectar diferencias entre lo que reporta el Mesh y la ficha actual del equipo
+        if equipo is not None:
+            if marca_limpia and (equipo.marca or "").strip().upper() != marca_limpia:
+                advertencias.append(f"Marca actualizada por Mesh: '{equipo.marca or '—'}' → '{marca_limpia}'.")
+            if modelo_limpio and (equipo.modelo or "").strip().upper() != modelo_limpio.upper():
+                advertencias.append(f"Modelo actualizado por Mesh: '{equipo.modelo or '—'}' → '{modelo_limpio}'.")
+            if ficha["procesador"] and (equipo.procesador or "").strip().upper() != ficha["procesador"].strip().upper():
+                advertencias.append(f"Procesador actualizado por Mesh: '{equipo.procesador or '—'}' → '{ficha['procesador']}'.")
+            es_ded_prev, gpu_ded_prev = _detectar_gpu_dedicada(ficha["gpu_video"])
+            if es_ded_prev and not bool(getattr(equipo, "tiene_grafica_dedicada", False)):
+                advertencias.append(f"Gráfica dedicada detectada por Mesh: {gpu_ded_prev}.")
+
         es_valida = len(errores) == 0
         if es_valida:
             if estado_destino == EstadoEquipo.POR_INCIDENCIA.value:
@@ -619,6 +659,8 @@ def _analizar_lote_preparacion(
                 "equipo_id": equipo.id if equipo else None,
                 "serial": serial_norm,
                 "serial_corregido": serial_corregido,
+                "marca": marca_limpia,
+                "modelo_limpio": modelo_limpio,
                 "marca_modelo": marca_modelo,
                 "tecnico": tecnico,
                 "fecha": fecha_txt,
@@ -816,22 +858,43 @@ async def confirmar_carga_masiva_preparacion(
                 nota_corr = f"Serial corregido en preparación ({hoy.isoformat()}): {serial_ant} → {serial_corr}"
                 eq.nota = f"{eq.nota} | {nota_corr}".strip(" |") if eq.nota else nota_corr
 
-            if fila["marca_modelo"]:
-                modelo_limpio = re.sub(r"\bDell\s+Inc\.?\s*", "", fila["marca_modelo"], flags=re.IGNORECASE).strip()
+            cambios_mesh: list[str] = []
+            marca_mesh = (fila.get("marca") or "").strip()
+            modelo_mesh = (fila.get("modelo_limpio") or "").strip()
+            if marca_mesh and (eq.marca or "").strip().upper() != marca_mesh.upper():
+                cambios_mesh.append(f"Marca: {eq.marca or '—'}→{marca_mesh}")
+                eq.marca = marca_mesh[:80]
+            if modelo_mesh:
+                if (eq.modelo or "").strip().upper() != modelo_mesh.upper():
+                    cambios_mesh.append(f"Modelo: {eq.modelo or '—'}→{modelo_mesh}")
+                eq.modelo = modelo_mesh[:160]
+            elif fila["marca_modelo"]:
+                modelo_limpio = re.sub(r"\b(Dell|HP)\s+Inc\.?\s*", "", fila["marca_modelo"], flags=re.IGNORECASE).strip()
                 eq.modelo = modelo_limpio[:160]
-            eq.windows_os = ficha["windows_os"][:120]
-            eq.licencia_bios = ficha["licencia_bios"][:120]
-            eq.gpu_video = ficha["gpu_video"][:180]
-            eq.ram_detectada = ficha["ram_detectada"][:180]
-            eq.disco_detectado = ficha["disco_detectado"][:220]
-            eq.bateria_salud_real = ficha["bateria_salud_real"][:120]
-            eq.mac_address = ficha["mac_address"][:80]
-            eq.observaciones_tecnico = ficha["observaciones_tecnico"]
+
+            if ficha["windows_os"]:
+                eq.windows_os = ficha["windows_os"][:120]
+            if ficha["licencia_bios"]:
+                eq.licencia_bios = ficha["licencia_bios"][:120]
+            if ficha["gpu_video"]:
+                eq.gpu_video = ficha["gpu_video"][:180]
+            if ficha["ram_detectada"]:
+                eq.ram_detectada = ficha["ram_detectada"][:180]
+            if ficha["disco_detectado"]:
+                eq.disco_detectado = ficha["disco_detectado"][:220]
+            if ficha["bateria_salud_real"]:
+                eq.bateria_salud_real = ficha["bateria_salud_real"][:120]
+            if ficha["mac_address"]:
+                eq.mac_address = ficha["mac_address"][:80]
+            if ficha["observaciones_tecnico"]:
+                eq.observaciones_tecnico = ficha["observaciones_tecnico"]
             eq.fecha_revision_tecnica = hoy
             eq.tecnico_revision = (fila["tecnico"] or usuario_actual.nombre)[:120]
 
-            # Sincronizar ficha estructurada (CPU, RAM, SSD, configuración) desde diagnóstico de preparación
+            # Sincronizar ficha estructurada (CPU, GPU dedicada, táctil, RAM, SSD, configuración) desde diagnóstico Mesh
             if ficha["procesador"]:
+                if (eq.procesador or "").strip().upper() != ficha["procesador"].strip().upper():
+                    cambios_mesh.append(f"CPU: {eq.procesador or '—'}→{ficha['procesador']}")
                 eq.procesador = ficha["procesador"][:120]
                 cpu_up = ficha["procesador"].upper()
                 if "INTEL" in cpu_up or re.search(r"\bI[3579]\b|CELERON|PENTIUM|XEON", cpu_up):
@@ -843,8 +906,27 @@ async def confirmar_carga_masiva_preparacion(
                     eq.familia_cpu = f"Core i{m_i.group(1)}"
                     gen_n = int(m_i.group(2)[:2]) if len(m_i.group(2)) == 5 else int(m_i.group(2)[0])
                     eq.generacion_cpu = f"{gen_n}va Gen" if gen_n == 8 else f"{gen_n}th Gen"
-                    if "H" in m_i.group(3):
-                        eq.es_serie_h = True
+                    eq.es_serie_h = "H" in m_i.group(3)
+                elif "RYZEN" in cpu_up:
+                    m_r = re.search(r"RYZEN\s*([3579])", cpu_up)
+                    if m_r:
+                        eq.familia_cpu = f"Ryzen {m_r.group(1)}"
+                    eq.es_serie_h = bool(re.search(r"\b\d{4}H[S|X|Q]?\b", cpu_up))
+                elif "CELERON" in cpu_up:
+                    eq.familia_cpu = "Celeron"
+                elif "PENTIUM" in cpu_up:
+                    eq.familia_cpu = "Pentium"
+                elif "XEON" in cpu_up:
+                    eq.familia_cpu = "Xeon"
+
+            es_gpu_ded, nombre_gpu_ded = _detectar_gpu_dedicada(ficha["gpu_video"])
+            if ficha["gpu_video"]:
+                if es_gpu_ded and not bool(eq.tiene_grafica_dedicada):
+                    cambios_mesh.append(f"GPU dedicada: {nombre_gpu_ded}")
+                eq.tiene_grafica_dedicada = es_gpu_ded
+
+            if re.search(r"\b(2IN1|2-IN-1|YOGA|X360|TOUCH|TACTIL)\b", f"{eq.modelo or ''}", re.IGNORECASE):
+                eq.es_tactil = True
 
             if ficha["ram_detectada"]:
                 m_ram_tot = re.search(r"\((\d+)\s*GB\s*TOTAL\)", ficha["ram_detectada"], re.IGNORECASE) or re.search(
@@ -868,13 +950,19 @@ async def confirmar_carga_masiva_preparacion(
                 elif re.search(r"128\s*G|\(11[0-9]GB\)|\(12[0-8]GB\)", d_up):
                     eq.ssd_gb = 128
 
-            if eq.ram_gb or eq.ssd_gb:
+            if eq.ram_gb or eq.ssd_gb or es_gpu_ded:
                 partes_cfg = []
                 if eq.ram_gb:
                     partes_cfg.append(f"{eq.ram_gb}GB RAM {eq.tipo_ram or 'DDR4'}")
                 if eq.ssd_gb:
                     partes_cfg.append("1TB SSD" if eq.ssd_gb >= 1000 else f"{eq.ssd_gb}GB SSD")
+                if es_gpu_ded and nombre_gpu_ded:
+                    partes_cfg.append(nombre_gpu_ded)
                 eq.configuracion = " / ".join(partes_cfg)[:255]
+
+            if cambios_mesh:
+                nota_m = f"Ficha actualizada por Mesh ({hoy.isoformat()}): " + "; ".join(cambios_mesh)
+                eq.nota = f"{eq.nota} | {nota_m}".strip(" |")[:500] if eq.nota else nota_m[:500]
 
             specs_partes = [
                 f"CPU: {ficha['procesador']}" if ficha["procesador"] else "",
