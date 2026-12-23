@@ -209,7 +209,7 @@ export default function PaginaControlInternoAlmacen() {
     setCargando(true);
     setError(null);
     try {
-      const [rReqs, rDan, rRep, rSubPrep, rSubInc] = await Promise.all([
+      const [rReqs, rDan, rRep, rSubPrep, rSubInc, rSubTerm] = await Promise.all([
         solicitarApi<Requisicion[]>("/api/almacen/requisiciones"),
         solicitarApi<DanadosResp>("/api/almacen/componentes-danados"),
         solicitarApi<ReporteDiario>(`/api/almacen/reporte-diario?fecha=${fechaRep}`),
@@ -219,11 +219,18 @@ export default function PaginaControlInternoAlmacen() {
         solicitarApi<{ equipos: EquipoSub[] }>(
           "/api/subalmacenes/resumen?sub_almacen=INCIDENCIAS"
         ).catch(() => ({ equipos: [] })),
+        solicitarApi<{ equipos: EquipoSub[] }>(
+          "/api/subalmacenes/resumen?sub_almacen=PRODUCTO_TERMINADO"
+        ).catch(() => ({ equipos: [] })),
       ]);
       setReqs(rReqs);
       setDanados(rDan);
       setReporte(rRep);
-      setEquiposPrep([...(rSubPrep.equipos || []), ...(rSubInc.equipos || [])]);
+      setEquiposPrep([
+        ...(rSubPrep.equipos || []),
+        ...(rSubInc.equipos || []),
+        ...(rSubTerm.equipos || []),
+      ]);
       setComponentesSanos(rSubPrep.componentes || []);
     } catch (err) {
       setError(
@@ -477,7 +484,7 @@ export default function PaginaControlInternoAlmacen() {
                           prev.map((x, i) => (i === idx ? { ...x, serial: e.target.value } : x))
                         )
                       }
-                      placeholder="Serial (Preparación / Incidencias)"
+                      placeholder="Serial (Preparación / Incidencias / Listo)"
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
                     />
                   </div>

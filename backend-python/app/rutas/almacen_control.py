@@ -301,12 +301,16 @@ def crear_requisicion_componentes(
                 detail=f"Equipo/serial no encontrado ({item_in.serial or item_in.equipo_id}).",
             )
         sub_eq = resolver_sub_almacen_equipo(eq)
-        if sub_eq not in (SubAlmacenGuaparo.PREPARACION.value, SubAlmacenGuaparo.INCIDENCIAS.value):
+        if eq.estado in (EstadoEquipo.VENDIDO.value, EstadoEquipo.CEMENTERIO.value, EstadoEquipo.EN_TRANSITO.value) or sub_eq not in (
+            SubAlmacenGuaparo.PREPARACION.value,
+            SubAlmacenGuaparo.INCIDENCIAS.value,
+            SubAlmacenGuaparo.PRODUCTO_TERMINADO.value,
+        ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
-                    f"El serial '{eq.serial}' está en sub-almacén '{sub_eq}'. "
-                    "Solo se pueden solicitar componentes para equipos en PREPARACION o INCIDENCIAS."
+                    f"El serial '{eq.serial}' está en sub-almacén '{sub_eq}' (estado '{eq.estado}'). "
+                    "Solo se pueden solicitar componentes para equipos en PREPARACION, INCIDENCIAS o PRODUCTO_TERMINADO (LISTO)."
                 ),
             )
 
@@ -418,6 +422,8 @@ def aprobar_y_despachar_requisicion(
     alm = obtener_almacen_guaparo(bd)
     hoy = obtener_fecha_hoy()
     total_despacho_usd = Decimal("0.00")
+    total_1103_usd = Decimal("0.00")
+    total_1104_usd = Decimal("0.00")
 
     for it in req.items:
         eq = it.equipo or bd.query(Equipo).filter(Equipo.id == it.equipo_id).first()
@@ -438,13 +444,19 @@ def aprobar_y_despachar_requisicion(
         it.costo_unitario_usd = costo_unit_congelado
         it.estado_item = EstadoRequisicionItem.INSTALADO.value
 
-        # Sumar costo al serial en Preparación (1.1.04)
+        # Sumar costo al serial (1.1.03 si ya está en PRODUCTO_TERMINADO/LISTO, o 1.1.04 si está en PREPARACION/INCIDENCIAS)
         eq.costo_taller_usd = _q2(Decimal(str(eq.costo_taller_usd or 0)) + costo_salida)
         eq.costo_prep_usd = _q2(Decimal(str(eq.costo_prep_usd or 0)) + costo_salida)
         eq.costo_componentes_usd = _q2(Decimal(str(eq.costo_componentes_usd or 0)) + costo_salida)
         base_eq = Decimal(str(eq.costo_base_usd or eq.costo_compra_usd or 0))
         eq.costo_final_usd = _q2(base_eq + Decimal(str(eq.costo_prep_usd or 0)))
         eq.valor_remanente_usd = _q2(Decimal(str(eq.valor_remanente_usd or 0)) + costo_salida)
+
+        sub_dest = resolver_sub_almacen_equipo(eq)
+        if sub_dest == SubAlmacenGuaparo.PRODUCTO_TERMINADO.value or eq.estado == EstadoEquipo.LISTO.value:
+            total_1103_usd += costo_salida
+        else:
+            total_1104_usd += costo_salida
 
         bd.add(
             HistorialCostoEquipo(
@@ -455,7 +467,7 @@ def aprobar_y_despachar_requisicion(
                 cantidad=int(it.cantidad),
                 monto_delta_usd=costo_salida,
                 costo_resultante_usd=eq.costo_final_usd,
-                sub_almacen_destino=resolver_sub_almacen_equipo(eq),
+                sub_almacen_destino=sub_dest,
                 referencia=req.codigo,
                 usuario_id=usuario_actual.id,
             )
@@ -467,27 +479,41 @@ def aprobar_y_despachar_requisicion(
     req.despachada_en = datetime.now(timezone.utc)
 
     if total_despacho_usd > Decimal("0.00"):
+        lineas_asiento: list[dict[str, Any]] = []
+        if total_1104_usd > Decimal("0.00"):
+            lineas_asiento.append(
+                {
+                    "cuenta_codigo": "1.1.04",
+                    "debe_usd": total_1104_usd,
+                    "haber_usd": Decimal("0.00"),
+                    "nota": f"Componentes asignados a Preparación vía {req.codigo}",
+                }
+            )
+        if total_1103_usd > Decimal("0.00"):
+            lineas_asiento.append(
+                {
+                    "cuenta_codigo": "1.1.03",
+                    "debe_usd": total_1103_usd,
+                    "haber_usd": Decimal("0.00"),
+                    "nota": f"Reemplazo/cambio de componente en Producto Terminado vía {req.codigo}",
+                }
+            )
+        lineas_asiento.append(
+            {
+                "cuenta_codigo": "1.1.05.01",
+                "debe_usd": Decimal("0.00"),
+                "haber_usd": total_despacho_usd,
+                "nota": f"Salida stock sano ALM-01 ({req.codigo})",
+            }
+        )
         crear_asiento_contable(
             bd=bd,
             usuario=usuario_actual,
             fecha_op=hoy,
-            descripcion=f"Despacho requisición {req.codigo} a Preparación (ALM-01)",
+            descripcion=f"Despacho requisición {req.codigo} (ALM-01)",
             origen_tipo="REQUISICION_COMPONENTES",
             origen_id=req.codigo,
-            lineas=[
-                {
-                    "cuenta_codigo": "1.1.04",
-                    "debe_usd": total_despacho_usd,
-                    "haber_usd": Decimal("0.00"),
-                    "nota": f"Componentes asignados a seriales vía {req.codigo}",
-                },
-                {
-                    "cuenta_codigo": "1.1.05.01",
-                    "debe_usd": Decimal("0.00"),
-                    "haber_usd": total_despacho_usd,
-                    "nota": f"Salida stock sano ALM-01 ({req.codigo})",
-                },
-            ],
+            lineas=lineas_asiento,
         )
 
     bd.commit()
@@ -795,7 +821,12 @@ def reportar_componente_danado(
             req_item.estado_item = EstadoRequisicionItem.REPORTADO_DANADO.value
             req_item.motivo_resolucion = datos.motivo.strip()
 
-        cuenta_haber = "1.1.04"
+        sub_eq_dan = resolver_sub_almacen_equipo(eq)
+        cuenta_haber = (
+            "1.1.03"
+            if (sub_eq_dan == SubAlmacenGuaparo.PRODUCTO_TERMINADO.value or eq.estado == EstadoEquipo.LISTO.value)
+            else "1.1.04"
+        )
         origen_reg = OrigenComponenteDanado.TALLER_PREPARACION.value
         descontado_flag = True
     else:
