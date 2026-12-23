@@ -835,11 +835,23 @@ def cambiar_estado_masivo(
                     ],
                 )
 
+    from app.modelos_logistica import SubAlmacenGuaparo
+
     incluir_costos = puede_ver_costos(usuario_actual.rol)
     actualizados: list[dict[str, Any]] = []
     for eq in equipos:
         estado_anterior = eq.estado
         eq.estado = estado_destino
+        if estado_destino == EstadoEquipo.LISTO.value:
+            eq.sub_almacen = SubAlmacenGuaparo.PRODUCTO_TERMINADO.value
+        elif estado_destino == EstadoEquipo.POR_INCIDENCIA.value:
+            eq.sub_almacen = SubAlmacenGuaparo.INCIDENCIAS.value
+        elif estado_destino in {
+            EstadoEquipo.POR_PREPARAR.value,
+            EstadoEquipo.EN_PREPARACION.value,
+            EstadoEquipo.PENDIENTE_REVISION.value,
+        }:
+            eq.sub_almacen = SubAlmacenGuaparo.PREPARACION.value
         if datos.observacion.strip():
             eq.nota = (
                 f"{eq.nota} | {datos.observacion.strip()}" if eq.nota else datos.observacion.strip()

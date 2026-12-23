@@ -28,6 +28,7 @@ from app.modelos_logistica import (
     EstadoEquipo,
     HistorialEstadoEquipo,
     MovimientoInventario,
+    SubAlmacenGuaparo,
     TipoMovimientoInventario,
 )
 from app.modelos_taller import (
@@ -905,8 +906,13 @@ async def confirmar_carga_masiva_preparacion(
                     + Decimal(eq.comision_preparacion_usd or 0)
                 ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-            # 3. Requisiciones de repuestos faltantes (si existen) -> POR_INCIDENCIA; sino -> LISTO
+            # 3. Requisiciones de repuestos faltantes (si existen) -> POR_INCIDENCIA; sino -> LISTO (PRODUCTO_TERMINADO)
             eq.estado = estado_destino
+            if estado_destino == EstadoEquipo.LISTO.value:
+                eq.sub_almacen = SubAlmacenGuaparo.PRODUCTO_TERMINADO.value
+                eq.especificaciones_verificadas = True
+            elif estado_destino == EstadoEquipo.POR_INCIDENCIA.value:
+                eq.sub_almacen = SubAlmacenGuaparo.INCIDENCIAS.value
             for req_in in fila["requisiciones_a_crear"]:
                 codigo_req = _generar_codigo_requisicion(bd, correlativo_req)
                 correlativo_req += 1

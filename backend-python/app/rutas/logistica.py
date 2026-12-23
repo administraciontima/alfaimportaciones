@@ -1524,8 +1524,13 @@ def crear_traslado(
                 detail=f"El equipo '{eq.serial}' está en estado '{eq.estado}' y no puede trasladarse.",
             )
         if despacho_desde_almacen_a_tienda:
-            sub_eq = resolver_sub_almacen_equipo(eq)
-            if sub_eq != SubAlmacenGuaparo.PRODUCTO_TERMINADO.value or eq.estado != EstadoEquipo.LISTO.value:
+            est_up = (eq.estado or "").strip().upper()
+            if est_up in (EstadoEquipo.LISTO.value, "DISPONIBLE"):
+                # Sincronizar sub-almacén a PRODUCTO_TERMINADO si ya está marcado LISTO / Disponible POS
+                if eq.sub_almacen != SubAlmacenGuaparo.PRODUCTO_TERMINADO.value:
+                    eq.sub_almacen = SubAlmacenGuaparo.PRODUCTO_TERMINADO.value
+            else:
+                sub_eq = resolver_sub_almacen_equipo(eq)
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail=(
