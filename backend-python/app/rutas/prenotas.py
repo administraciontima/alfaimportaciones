@@ -15,7 +15,7 @@ from app.base_datos import obtener_bd
 from app.modelos import Sucursal, Usuario
 from app.modelos_finanzas import Venta, VentaDetalle
 from app.modelos_logistica import Equipo, EstadoEquipo
-from app.modelos_prenotas import EstadoPreNota, PreNotaVenta
+from app.modelos_prenotas import EstadoPreNota, PreNotaItem, PreNotaVenta
 from app.seguridad import obtener_usuario_actual, requerir_roles
 from app.servicios.prenotas_servicio import (
     HORAS_VIGENCIA_PRENOTA,
@@ -24,6 +24,7 @@ from app.servicios.prenotas_servicio import (
     _ahora_utc,
     generar_codigo_prenota,
     registrar_historial_prenota,
+    resumen_modelos_prenota,
     serializar_prenota,
     vencer_prenotas_expiradas_en_lote,
     verificar_y_vencer_prenota,
@@ -70,14 +71,22 @@ def _normalizar_pagos_estimados(
     return lista, resumen
 
 
+class PreNotaItemEntrada(BaseModel):
+    modelo_ofrecido: str = Field(min_length=2, max_length=220)
+    cantidad: int = Field(default=1, ge=1)
+    precio_unitario_usd: Decimal = Field(gt=0)
+    detalle_expansion: str = Field(default="", max_length=300)
+
+
 class PreNotaCrearEntrada(BaseModel):
     sucursal_destino_id: int
     origen_venta: Literal["LEAD", "PASILLO"] = "LEAD"
     cliente_nombre: str = Field(min_length=2, max_length=160)
     cliente_cedula: str = Field(min_length=4, max_length=40)
     cliente_telefono: str = Field(default="", max_length=40)
-    modelo_ofrecido: str = Field(min_length=2, max_length=220)
-    precio_ofrecido_usd: Decimal = Field(gt=0)
+    modelo_ofrecido: str | None = Field(default=None, min_length=2, max_length=220)
+    precio_ofrecido_usd: Decimal | None = Field(default=None, gt=0)
+    items: list[PreNotaItemEntrada] = Field(default_factory=list)
     forma_pago_estimada: str = Field(default="", max_length=255)
     pagos_estimados: list[PagoEstimadoEntrada] = Field(default_factory=list)
     usa_cashea: bool = False
@@ -97,6 +106,7 @@ class PreNotaEditarEntrada(BaseModel):
     cliente_telefono: str | None = Field(default=None, max_length=40)
     modelo_ofrecido_actual: str | None = Field(default=None, min_length=2, max_length=220)
     precio_ofrecido_actual_usd: Decimal | None = Field(default=None, gt=0)
+    items: list[PreNotaItemEntrada] | None = None
     forma_pago_estimada: str | None = Field(default=None, max_length=255)
     pagos_estimados: list[PagoEstimadoEntrada] | None = None
     usa_cashea: bool | None = None
@@ -194,8 +204,45 @@ def crear_pre_nota(
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Foto de cédula inválida: {exc}")
 
-    modelo_limpio = datos.modelo_ofrecido.strip()
-    precio_q2 = _q2(datos.precio_ofrecido_usd)
+    # Construir ítems normalizados (soporta arreglo `items` multi-equipo o payload legado de 1 equipo)
+    items_entrada: list[dict[str, Any]] = []
+    if datos.items:
+        for idx, it in enumerate(datos.items, start=1):
+            mod = it.modelo_ofrecido.strip()
+            cant = int(it.cantidad)
+            p_unit = _q2(it.precio_unitario_usd)
+            sub = _q2(p_unit * Decimal(cant))
+            items_entrada.append(
+                {
+                    "orden": idx,
+                    "modelo_ofrecido": mod,
+                    "cantidad": cant,
+                    "precio_unitario_usd": p_unit,
+                    "subtotal_usd": sub,
+                    "detalle_expansion": (it.detalle_expansion or "").strip(),
+                }
+            )
+    elif datos.modelo_ofrecido and datos.precio_ofrecido_usd is not None:
+        mod = datos.modelo_ofrecido.strip()
+        p_unit = _q2(datos.precio_ofrecido_usd)
+        items_entrada.append(
+            {
+                "orden": 1,
+                "modelo_ofrecido": mod,
+                "cantidad": 1,
+                "precio_unitario_usd": p_unit,
+                "subtotal_usd": p_unit,
+                "detalle_expansion": "",
+            }
+        )
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="Debes incluir al menos 1 equipo en 'items' (o indicar modelo_ofrecido y precio_ofrecido_usd).",
+        )
+
+    modelo_limpio = resumen_modelos_prenota(items_entrada)
+    precio_q2 = _q2(sum((it["subtotal_usd"] for it in items_entrada), Decimal("0.00")))
     obs_limpia = (datos.observaciones_online or "").strip()
     pagos_norm, resumen_pagos = _normalizar_pagos_estimados(datos.pagos_estimados)
     forma_pago_final = resumen_pagos or (datos.forma_pago_estimada or "").strip()
@@ -234,6 +281,23 @@ def crear_pre_nota(
     bd.add(pn)
     bd.flush()
 
+    for it in items_entrada:
+        bd.add(
+            PreNotaItem(
+                pre_nota_id=pn.id,
+                orden=it["orden"],
+                modelo_ofrecido_original=it["modelo_ofrecido"],
+                modelo_ofrecido_actual=it["modelo_ofrecido"],
+                cantidad=it["cantidad"],
+                precio_unitario_original_usd=it["precio_unitario_usd"],
+                precio_unitario_actual_usd=it["precio_unitario_usd"],
+                subtotal_usd=it["subtotal_usd"],
+                detalle_expansion=it["detalle_expansion"],
+            )
+        )
+    bd.flush()
+
+    total_uds = sum(it["cantidad"] for it in items_entrada)
     registrar_historial_prenota(
         bd,
         pre_nota_id=pn.id,
@@ -241,7 +305,7 @@ def crear_pre_nota(
         usuario=usuario,
         campo_modificado="oferta_original",
         valor_anterior=None,
-        valor_nuevo=f"{modelo_limpio} · ${precio_q2:.2f} · Tienda {suc.nombre}",
+        valor_nuevo=f"{modelo_limpio} ({total_uds} equipo(s)) · ${precio_q2:.2f} · Tienda {suc.nombre}",
         motivo=obs_limpia or "Pre-Nota creada por asesor online",
     )
     bd.commit()
@@ -251,6 +315,8 @@ def crear_pre_nota(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.id == pn.id)
         .first()
@@ -360,6 +426,7 @@ def listar_mis_prenotas(
             joinedload(PreNotaVenta.asesor_tienda),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.asesor_online_id == usuario.id)
     )
@@ -387,6 +454,7 @@ def listar_prenotas_activas_pos(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.estado == EstadoPreNota.PENDIENTE.value)
     )
@@ -429,6 +497,7 @@ def auditoria_global_prenotas(
         joinedload(PreNotaVenta.sucursal_destino),
         joinedload(PreNotaVenta.venta).joinedload(Venta.detalles).joinedload(VentaDetalle.equipo),
         joinedload(PreNotaVenta.historial),
+        joinedload(PreNotaVenta.items),
     )
     if estado and estado.strip():
         q = q.filter(PreNotaVenta.estado == estado.strip().upper())
@@ -478,6 +547,7 @@ def editar_pre_nota_online(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.id == pre_nota_id)
         .first()
@@ -496,17 +566,73 @@ def editar_pre_nota_online(
         raise HTTPException(status_code=422, detail=f"La Pre-Nota está en estado '{pn.estado}' y no puede editarse.")
 
     cambios: list[tuple[str, str, str]] = []
-    if datos.modelo_ofrecido_actual is not None:
-        nuevo_mod = datos.modelo_ofrecido_actual.strip()
-        if nuevo_mod != pn.modelo_ofrecido_actual:
-            cambios.append(("modelo_ofrecido_actual", pn.modelo_ofrecido_actual, nuevo_mod))
-            pn.modelo_ofrecido_actual = nuevo_mod
+    if datos.items is not None:
+        if len(datos.items) == 0:
+            raise HTTPException(status_code=422, detail="La Pre-Nota debe tener al menos 1 equipo en 'items'.")
+        prev_resumen = pn.modelo_ofrecido_actual
+        prev_total = _q2(pn.precio_ofrecido_actual_usd)
+        prev_items_by_orden = {int(it.orden or idx + 1): it for idx, it in enumerate(pn.items or [])}
 
-    if datos.precio_ofrecido_actual_usd is not None:
-        nuevo_prec = _q2(datos.precio_ofrecido_actual_usd)
-        if nuevo_prec != _q2(pn.precio_ofrecido_actual_usd):
-            cambios.append(("precio_ofrecido_actual_usd", f"${_q2(pn.precio_ofrecido_actual_usd):.2f}", f"${nuevo_prec:.2f}"))
-            pn.precio_ofrecido_actual_usd = nuevo_prec
+        # Reemplazar ítems manteniendo snapshot original donde aplique
+        pn.items.clear()
+        bd.flush()
+
+        nuevos_dicts: list[dict[str, Any]] = []
+        for idx, it_in in enumerate(datos.items, start=1):
+            mod = it_in.modelo_ofrecido.strip()
+            cant = int(it_in.cantidad)
+            p_unit = _q2(it_in.precio_unitario_usd)
+            sub = _q2(p_unit * Decimal(cant))
+            exp = (it_in.detalle_expansion or "").strip()
+            prev_it = prev_items_by_orden.get(idx)
+            pn.items.append(
+                PreNotaItem(
+                    pre_nota_id=pn.id,
+                    orden=idx,
+                    modelo_ofrecido_original=prev_it.modelo_ofrecido_original if prev_it else mod,
+                    modelo_ofrecido_actual=mod,
+                    cantidad=cant,
+                    precio_unitario_original_usd=prev_it.precio_unitario_original_usd if prev_it else p_unit,
+                    precio_unitario_actual_usd=p_unit,
+                    subtotal_usd=sub,
+                    detalle_expansion=exp,
+                )
+            )
+            nuevos_dicts.append(
+                {
+                    "orden": idx,
+                    "modelo_ofrecido": mod,
+                    "cantidad": cant,
+                    "precio_unitario_usd": p_unit,
+                    "subtotal_usd": sub,
+                    "detalle_expansion": exp,
+                }
+            )
+        nuevo_resumen = resumen_modelos_prenota(nuevos_dicts)
+        nuevo_total = _q2(sum((d["subtotal_usd"] for d in nuevos_dicts), Decimal("0.00")))
+        if nuevo_resumen != prev_resumen:
+            cambios.append(("items", prev_resumen, nuevo_resumen))
+            pn.modelo_ofrecido_actual = nuevo_resumen
+        if nuevo_total != prev_total:
+            cambios.append(("precio_ofrecido_actual_usd", f"${prev_total:.2f}", f"${nuevo_total:.2f}"))
+            pn.precio_ofrecido_actual_usd = nuevo_total
+    else:
+        if datos.modelo_ofrecido_actual is not None:
+            nuevo_mod = datos.modelo_ofrecido_actual.strip()
+            if nuevo_mod != pn.modelo_ofrecido_actual:
+                cambios.append(("modelo_ofrecido_actual", pn.modelo_ofrecido_actual, nuevo_mod))
+                pn.modelo_ofrecido_actual = nuevo_mod
+                if pn.items and len(pn.items) == 1:
+                    pn.items[0].modelo_ofrecido_actual = nuevo_mod
+
+        if datos.precio_ofrecido_actual_usd is not None:
+            nuevo_prec = _q2(datos.precio_ofrecido_actual_usd)
+            if nuevo_prec != _q2(pn.precio_ofrecido_actual_usd):
+                cambios.append(("precio_ofrecido_actual_usd", f"${_q2(pn.precio_ofrecido_actual_usd):.2f}", f"${nuevo_prec:.2f}"))
+                pn.precio_ofrecido_actual_usd = nuevo_prec
+                if pn.items and len(pn.items) == 1:
+                    pn.items[0].precio_unitario_actual_usd = nuevo_prec
+                    pn.items[0].subtotal_usd = _q2(nuevo_prec * Decimal(int(pn.items[0].cantidad or 1)))
 
     if datos.pagos_estimados is not None:
         pagos_norm, resumen_pagos = _normalizar_pagos_estimados(datos.pagos_estimados)
@@ -608,6 +734,7 @@ def controlar_vigencia_manual(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.id == pre_nota_id)
         .first()
@@ -662,6 +789,7 @@ def cancelar_prenota(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.id == pre_nota_id)
         .first()
@@ -819,6 +947,7 @@ def reasignar_tienda_prenota(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.id == pre_nota_id)
         .first()
@@ -892,6 +1021,7 @@ def reasignar_tienda_prenota(
             joinedload(PreNotaVenta.asesor_online),
             joinedload(PreNotaVenta.sucursal_destino),
             joinedload(PreNotaVenta.historial),
+            joinedload(PreNotaVenta.items),
         )
         .filter(PreNotaVenta.id == pn.id)
         .first()

@@ -12,6 +12,16 @@ export interface PagoEstimadoPreNota {
   referencia: string;
 }
 
+export interface PreNotaLineaPos {
+  id: number | null;
+  orden: number;
+  modelo_ofrecido_actual: string;
+  cantidad: number;
+  precio_unitario_actual_usd: number;
+  subtotal_usd: number;
+  detalle_expansion: string;
+}
+
 export interface PreNotaPosItem {
   id: number;
   codigo: string;
@@ -33,6 +43,8 @@ export interface PreNotaPosItem {
   foto_comprobante_firmada_url?: string | null;
   modelo_ofrecido_actual: string;
   precio_ofrecido_actual_usd: number;
+  cantidad_equipos_total?: number;
+  items?: PreNotaLineaPos[];
   forma_pago_estimada: string;
   pagos_estimados?: PagoEstimadoPreNota[];
   usa_cashea?: boolean;
@@ -201,7 +213,22 @@ export default function ModalCargarPreNotaPos({
                   <p className="text-slate-700">
                     Ofrecido: <b>{pn.modelo_ofrecido_actual}</b> ·{" "}
                     <b className="text-emerald-700">${pn.precio_ofrecido_actual_usd.toFixed(2)}</b>
+                    {(pn.cantidad_equipos_total ?? 1) > 1 && (
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-black">
+                        {pn.cantidad_equipos_total} equipos
+                      </span>
+                    )}
                   </p>
+                  {pn.items && pn.items.length > 1 && (
+                    <ul className="text-[11px] text-slate-600 pl-3 list-disc space-y-0.5">
+                      {pn.items.map((it, idx) => (
+                        <li key={idx}>
+                          <b>{it.cantidad}x</b> {it.modelo_ofrecido_actual}
+                          {it.detalle_expansion ? ` (${it.detalle_expansion})` : ""} — ${it.precio_unitario_actual_usd.toFixed(2)} c/u
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {pn.pagos_estimados && pn.pagos_estimados.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-0.5">
                       {pn.pagos_estimados.map((pg, idx) => (

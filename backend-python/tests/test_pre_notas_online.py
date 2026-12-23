@@ -494,3 +494,224 @@ def test_reasignacion_tienda_prenota_pos_validaciones_y_cierre() -> None:
             json={"nueva_sucursal_id": v30_id, "motivo_reasignacion": "SIN_STOCK_EN_TIENDA"},
         )
         assert r_venc.status_code == 422, r_venc.text
+
+
+def test_prenota_multi_equipo_pos_records_y_validaciones_422() -> None:
+    suf = uuid.uuid4().hex[:6].upper()
+    with TestClient(app) as client:
+        hdr_admin = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+
+        bd = SesionLocal()
+        try:
+            tienda = (
+                bd.query(Sucursal)
+                .filter(Sucursal.nombre.ilike("%Local%"))
+                .order_by(Sucursal.id.asc())
+                .first()
+            ) or bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+            assert tienda is not None
+
+            u_asesora = Usuario(
+                nombre=f"Asesora Multi {suf}",
+                usuario=f"as_multi_{suf.lower()}",
+                correo=f"as_multi_{suf.lower()}@alfa.test",
+                clave_hash=generar_hash_clave("Clave123!"),
+                rol=RolUsuario.ASESORA.value,
+                modalidad=ModalidadPersonal.ONLINE.value,
+                sucursal_id=tienda.id,
+                tiene_acceso=True,
+                activo=True,
+                debe_cambiar_clave=False,
+                comision_pasillo_pct=Decimal("1.00"),
+                comision_leads_pct=Decimal("8.00"),
+            )
+            bd.add(u_asesora)
+            bd.flush()
+
+            eq1 = Equipo(
+                serial=f"MULTI-Y1-{suf}",
+                marca="LENOVO",
+                modelo="THINKPAD YOGA 11E",
+                procesador="Intel Celeron",
+                configuracion="8GB RAM / 128GB SSD",
+                ubicacion_id=tienda.id,
+                sub_almacen=SubAlmacenGuaparo.PRODUCTO_TERMINADO.value,
+                estado=EstadoEquipo.LISTO.value,
+                costo_compra_usd=Decimal("70.00"),
+                primer_costo_usd=Decimal("70.00"),
+                costo_base_usd=Decimal("70.00"),
+                costo_final_usd=Decimal("70.00"),
+                precio_promo_usd=Decimal("140.00"),
+            )
+            eq2 = Equipo(
+                serial=f"MULTI-Y2-{suf}",
+                marca="LENOVO",
+                modelo="THINKPAD YOGA 11E",
+                procesador="Intel Celeron",
+                configuracion="8GB RAM / 128GB SSD",
+                ubicacion_id=tienda.id,
+                sub_almacen=SubAlmacenGuaparo.PRODUCTO_TERMINADO.value,
+                estado=EstadoEquipo.LISTO.value,
+                costo_compra_usd=Decimal("70.00"),
+                primer_costo_usd=Decimal("70.00"),
+                costo_base_usd=Decimal("70.00"),
+                costo_final_usd=Decimal("70.00"),
+                precio_promo_usd=Decimal("140.00"),
+            )
+            eq3 = Equipo(
+                serial=f"MULTI-P3-{suf}",
+                marca="DELL",
+                modelo="PRECISION 3551",
+                procesador="Intel Core i7",
+                configuracion="16GB RAM / 512GB SSD",
+                ubicacion_id=tienda.id,
+                sub_almacen=SubAlmacenGuaparo.PRODUCTO_TERMINADO.value,
+                estado=EstadoEquipo.LISTO.value,
+                costo_compra_usd=Decimal("200.00"),
+                primer_costo_usd=Decimal("200.00"),
+                costo_base_usd=Decimal("200.00"),
+                costo_final_usd=Decimal("200.00"),
+                precio_promo_usd=Decimal("350.00"),
+            )
+            bd.add_all([eq1, eq2, eq3])
+            bd.flush()
+
+            inst_pos = (
+                bd.query(InstrumentoFinanciero)
+                .filter(
+                    InstrumentoFinanciero.activo.is_(True),
+                    InstrumentoFinanciero.visible_en_pos.is_(True),
+                    InstrumentoFinanciero.moneda == "USD",
+                    InstrumentoFinanciero.tipo_instrumento != "PARTE_PAGO",
+                )
+                .order_by(InstrumentoFinanciero.id.asc())
+                .first()
+            )
+            assert inst_pos is not None
+
+            tienda_id = tienda.id
+            asesora_id = u_asesora.id
+            asesora_user = u_asesora.usuario
+            eq1_id, eq2_id, eq3_id = eq1.id, eq2.id, eq3.id
+            inst_id = inst_pos.id
+            bd.commit()
+        finally:
+            bd.close()
+
+        hdr_as = _login(client, asesora_user, "Clave123!")
+
+        # 1. Crear Pre-Nota multi-equipo: 2x Yoga 11e ($140 c/u) + 1x Precision 3551 ($350) = $630 (3 equipos)
+        r_pn = client.post(
+            "/api/pre-notas",
+            headers=hdr_as,
+            json={
+                "sucursal_destino_id": tienda_id,
+                "origen_venta": "LEAD",
+                "cliente_nombre": f"Empresa Multi {suf}",
+                "cliente_cedula": f"J-401122{suf[:2]}",
+                "cliente_telefono": "04149998877",
+                "items": [
+                    {
+                        "modelo_ofrecido": "LENOVO THINKPAD YOGA 11E",
+                        "cantidad": 2,
+                        "precio_unitario_usd": 140.0,
+                        "detalle_expansion": "+4GB RAM",
+                    },
+                    {
+                        "modelo_ofrecido": "DELL PRECISION 3551",
+                        "cantidad": 1,
+                        "precio_unitario_usd": 350.0,
+                        "detalle_expansion": "SSD 512GB",
+                    },
+                ],
+                "observaciones_online": "Compra corporativa 3 laptops",
+            },
+        )
+        assert r_pn.status_code == 201, r_pn.text
+        pn = r_pn.json()
+        pn_id = pn["id"]
+        assert pn["cantidad_equipos_total"] == 3
+        assert len(pn["items"]) == 2
+        assert pn["precio_ofrecido_original_usd"] == 630.0
+        assert pn["precio_ofrecido_actual_usd"] == 630.0
+        assert pn["items"][0]["subtotal_usd"] == 280.0
+        assert pn["items"][1]["subtotal_usd"] == 350.0
+
+        # 2. Rechazo 422 si se intenta cerrar en POS con MENOS seriales (2 en lugar de 3)
+        r_menos = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": tienda_id,
+                "pre_nota_id": pn_id,
+                "sin_cargador": True,
+                "motivo_sin_cargador": "Prueba multi-equipo",
+                "items": [
+                    {"equipo_id": eq1_id, "cantidad": 1, "precio_pactado_usd": 140.0},
+                    {"equipo_id": eq3_id, "cantidad": 1, "precio_pactado_usd": 350.0},
+                ],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 490.0}],
+            },
+        )
+        assert r_menos.status_code == 422, r_menos.text
+        assert "requiere exactamente 3" in r_menos.text
+
+        # 3. Rechazo 422 si se intenta cerrar en POS con seriales DUPLICADOS
+        r_dup = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": tienda_id,
+                "pre_nota_id": pn_id,
+                "sin_cargador": True,
+                "motivo_sin_cargador": "Prueba multi-equipo",
+                "items": [
+                    {"equipo_id": eq1_id, "cantidad": 1, "precio_pactado_usd": 140.0},
+                    {"equipo_id": eq1_id, "cantidad": 1, "precio_pactado_usd": 140.0},
+                    {"equipo_id": eq3_id, "cantidad": 1, "precio_pactado_usd": 350.0},
+                ],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 630.0}],
+            },
+        )
+        assert r_dup.status_code == 422, r_dup.text
+        assert "duplicado" in r_dup.text.lower()
+
+        # 4. Cierre exitoso en POS asignando los 3 seriales distintos
+        r_ok = client.post(
+            "/api/ventas",
+            headers=hdr_admin,
+            json={
+                "sucursal_id": tienda_id,
+                "pre_nota_id": pn_id,
+                "sin_cargador": True,
+                "motivo_sin_cargador": "Prueba multi-equipo",
+                "items": [
+                    {"equipo_id": eq1_id, "cantidad": 1, "precio_pactado_usd": 140.0},
+                    {"equipo_id": eq2_id, "cantidad": 1, "precio_pactado_usd": 140.0},
+                    {"equipo_id": eq3_id, "cantidad": 1, "precio_pactado_usd": 350.0},
+                ],
+                "pagos": [{"instrumento_id": inst_id, "monto_moneda_origen": 630.0}],
+            },
+        )
+        assert r_ok.status_code == 201, r_ok.text
+        vta = r_ok.json()
+        assert vta["asesor_id"] == asesora_id
+
+        # 5. Verificar los 3 equipos marcados VENDIDO y Balance General cuadrado $0.00
+        bd_chk = SesionLocal()
+        try:
+            for eid in (eq1_id, eq2_id, eq3_id):
+                eq_db = bd_chk.query(Equipo).filter(Equipo.id == eid).first()
+                assert eq_db is not None and eq_db.estado == EstadoEquipo.VENDIDO.value
+        finally:
+            bd_chk.close()
+        _verificar_balance_cuadrado(client, hdr_admin)
+
+        # 6. Verificar +3 en equipos_vendidos y equipos_lead en GET /api/ventas/records-asesores
+        r_rec = client.get("/api/ventas/records-asesores", headers=hdr_admin)
+        assert r_rec.status_code == 200, r_rec.text
+        asesores_rec = r_rec.json().get("asesores", [])
+        fila_as = next((x for x in asesores_rec if x["asesor_id"] == asesora_id), None)
+        assert fila_as is not None, f"Asesora {asesora_id} no aparece en asesores: {asesores_rec}"
+        assert fila_as["equipos_vendidos"] == 3, fila_as
+        assert fila_as["equipos_lead"] == 3, fila_as

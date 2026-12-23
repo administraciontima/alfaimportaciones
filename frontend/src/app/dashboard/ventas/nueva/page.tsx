@@ -1450,6 +1450,84 @@ export default function PaginaNuevaVentaPOS() {
                     Cliente: <b>{preNotaActiva.cliente_nombre}</b> ({preNotaActiva.cliente_cedula}) · Ofrecido:{" "}
                     <b>{preNotaActiva.modelo_ofrecido_actual}</b> · <b>${preNotaActiva.precio_ofrecido_actual_usd.toFixed(2)}</b>
                   </p>
+                  {(() => {
+                    const lineasPn =
+                      preNotaActiva.items && preNotaActiva.items.length > 0
+                        ? preNotaActiva.items
+                        : [
+                            {
+                              id: null,
+                              orden: 1,
+                              modelo_ofrecido_actual: preNotaActiva.modelo_ofrecido_actual,
+                              cantidad: 1,
+                              precio_unitario_actual_usd: preNotaActiva.precio_ofrecido_actual_usd,
+                              subtotal_usd: preNotaActiva.precio_ofrecido_actual_usd,
+                              detalle_expansion: "",
+                            },
+                          ];
+                    const totalReq =
+                      preNotaActiva.cantidad_equipos_total ??
+                      lineasPn.reduce((a, l) => a + Math.max(1, l.cantidad || 1), 0);
+                    const equiposEnCarrito = carrito.filter((it) => it.tipo === "EQUIPO");
+                    const faltan = Math.max(0, totalReq - equiposEnCarrito.length);
+                    let cursorCarrito = 0;
+                    return (
+                      <div className="mt-1.5 rounded-lg border border-amber-300 bg-white/90 p-2 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-black text-[#001D3D]">
+                            Ranuras de Serial ({equiposEnCarrito.length} / {totalReq} equipos asignados)
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+                              faltan === 0 && equiposEnCarrito.length === totalReq
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-200 text-amber-950"
+                            }`}
+                          >
+                            {faltan === 0 && equiposEnCarrito.length === totalReq
+                              ? "✓ Todos los seriales listos"
+                              : faltan > 0
+                                ? `Falta escanear/seleccionar ${faltan} serial(es)`
+                                : `Hay ${equiposEnCarrito.length - totalReq} equipo(s) de más`}
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          {lineasPn.map((lin, lIdx) => {
+                            const cant = Math.max(1, lin.cantidad || 1);
+                            const slots = Array.from({ length: cant }, (_, sIdx) => {
+                              const asignado = equiposEnCarrito[cursorCarrito] ?? null;
+                              cursorCarrito += 1;
+                              return { sIdx, asignado };
+                            });
+                            return (
+                              <div key={lIdx} className="text-[11px] border-t border-amber-100 pt-1">
+                                <div className="font-bold text-slate-800">
+                                  {lIdx + 1}. {cant}x {lin.modelo_ofrecido_actual}
+                                  {lin.detalle_expansion ? ` (${lin.detalle_expansion})` : ""} — ${lin.precio_unitario_actual_usd.toFixed(2)} c/u
+                                </div>
+                                <div className="flex flex-wrap gap-1 mt-0.5">
+                                  {slots.map(({ sIdx, asignado }) => (
+                                    <span
+                                      key={sIdx}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                                        asignado
+                                          ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                                          : "bg-slate-50 border-dashed border-amber-400 text-amber-800"
+                                      }`}
+                                    >
+                                      {asignado
+                                        ? `✓ #${sIdx + 1}: ${asignado.etiqueta}`
+                                        : `Ranura #${sIdx + 1}: Pendiente serial`}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {preNotaActiva.observaciones_online && (
                     <p className="text-[11px] text-amber-800">Obs. online: {preNotaActiva.observaciones_online}</p>
                   )}

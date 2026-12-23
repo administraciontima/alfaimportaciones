@@ -272,10 +272,10 @@ def test_descargar_plantilla_preparacion_28_columnas(entorno):
     assert r_xlsx.status_code == 200
     wb = load_workbook(io.BytesIO(r_xlsx.content))
     cols = [c.value for c in wb.active[1]]
-    assert len(cols) == 28
+    assert len(cols) == 29
     assert cols == COLUMNAS_PREPARACION_28
 
     r_csv = client.get("/api/preparacion/carga-masiva/plantilla?formato=csv", headers=headers)
     assert r_csv.status_code == 200
     primera = r_csv.content.decode("utf-8-sig").splitlines()[0]
-    assert len(primera.split(";")) == 28
+    assert len(primera.split(";")) == 29

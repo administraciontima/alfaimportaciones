@@ -85,6 +85,37 @@ class PreNotaVenta(Base):
         cascade="all, delete-orphan",
         order_by="PreNotaHistorial.id.asc()",
     )
+    items = relationship(
+        "PreNotaItem",
+        back_populates="pre_nota",
+        cascade="all, delete-orphan",
+        order_by="PreNotaItem.orden.asc(), PreNotaItem.id.asc()",
+    )
+
+
+class PreNotaItem(Base):
+    """Ítem/modelo individual dentro de una Pre-Nota de Venta (soporta múltiples equipos por Pre-Nota)."""
+
+    __tablename__ = "pre_nota_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    pre_nota_id: Mapped[int] = mapped_column(
+        ForeignKey("pre_notas_venta.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    orden: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    modelo_ofrecido_original: Mapped[str] = mapped_column(String(220), nullable=False)
+    modelo_ofrecido_actual: Mapped[str] = mapped_column(String(220), nullable=False)
+    cantidad: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    precio_unitario_original_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    precio_unitario_actual_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    subtotal_usd: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    detalle_expansion: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    pre_nota = relationship("PreNotaVenta", back_populates="items")
 
 
 class PreNotaHistorial(Base):

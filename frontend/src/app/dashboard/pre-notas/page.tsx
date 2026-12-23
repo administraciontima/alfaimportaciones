@@ -74,6 +74,25 @@ interface PagoEstimadoPreNota {
   referencia: string;
 }
 
+interface PreNotaLineaItem {
+  id: number | null;
+  orden: number;
+  modelo_ofrecido_original: string;
+  modelo_ofrecido_actual: string;
+  cantidad: number;
+  precio_unitario_original_usd: number;
+  precio_unitario_actual_usd: number;
+  subtotal_usd: number;
+  detalle_expansion: string;
+}
+
+interface ItemFormRow {
+  modelo_ofrecido: string;
+  cantidad: string;
+  precio_unitario_usd: string;
+  detalle_expansion: string;
+}
+
 interface PreNotaItem {
   id: number;
   codigo: string;
@@ -102,6 +121,8 @@ interface PreNotaItem {
   observaciones_online_original: string;
   modelo_ofrecido_actual: string;
   precio_ofrecido_actual_usd: number;
+  cantidad_equipos_total?: number;
+  items?: PreNotaLineaItem[];
   forma_pago_estimada: string;
   pagos_estimados?: PagoEstimadoPreNota[];
   usa_cashea?: boolean;
@@ -222,6 +243,33 @@ function formatearWhatsAppPreNota(
       ]
     : ["📋 *NUEVA PRE-NOTA CARGADA — ALFA IMPORTACIONES*"];
 
+  const itemsPn: PreNotaLineaItem[] =
+    Array.isArray(pn.items) && pn.items.length > 0
+      ? pn.items
+      : [
+          {
+            id: null,
+            orden: 1,
+            modelo_ofrecido_original: pn.modelo_ofrecido_original || "",
+            modelo_ofrecido_actual: pn.modelo_ofrecido_actual || pn.modelo_ofrecido_original || "N/A",
+            cantidad: 1,
+            precio_unitario_original_usd: Number(pn.precio_ofrecido_original_usd || 0),
+            precio_unitario_actual_usd: Number(pn.precio_ofrecido_actual_usd || 0),
+            subtotal_usd: Number(pn.precio_ofrecido_actual_usd || 0),
+            detalle_expansion: "",
+          },
+        ];
+  const totalEquiposWa =
+    pn.cantidad_equipos_total ?? itemsPn.reduce((acc, it) => acc + Math.max(1, Number(it.cantidad || 1)), 0);
+  const lineasEquiposWa = itemsPn.map((it, idx) => {
+    const exp = (it.detalle_expansion || "").trim();
+    const etiqueta = exp ? `${it.modelo_ofrecido_actual} (${exp})` : it.modelo_ofrecido_actual;
+    const cant = Math.max(1, Number(it.cantidad || 1));
+    const unit = Number(it.precio_unitario_actual_usd || 0).toFixed(2);
+    const sub = Number(it.subtotal_usd || cant * Number(it.precio_unitario_actual_usd || 0)).toFixed(2);
+    return `${idx + 1}. ${cant}x ${etiqueta} — $${unit} c/u (Subtotal: $${sub})`;
+  });
+
   return [
     ...encabezado,
     "━━━━━━━━━━━━━━━━━━━━",
@@ -235,9 +283,9 @@ function formatearWhatsAppPreNota(
     `• *Cédula:* ${pn.cliente_cedula || "N/A"}${cedulaExtra}`,
     `• *Teléfono:* ${pn.cliente_telefono || "N/A"}`,
     "",
-    "*EQUIPO Y OFERTA*",
-    `• *Modelo Ofrecido:* ${pn.modelo_ofrecido_actual || pn.modelo_ofrecido_original || "N/A"}`,
-    `• *Precio Ofrecido:* $${Number(pn.precio_ofrecido_actual_usd || 0).toFixed(2)}`,
+    `*EQUIPOS Y OFERTA (Total: ${totalEquiposWa} ${totalEquiposWa === 1 ? "equipo" : "equipos"})*`,
+    ...lineasEquiposWa,
+    `• *Total General:* $${Number(pn.precio_ofrecido_actual_usd || 0).toFixed(2)}`,
     `• *Forma de Pago:* ${formaPago}`,
     "",
     "*MODALIDAD DE ENTREGA*",
@@ -300,8 +348,9 @@ export default function PaginaPreNotasVenta() {
   const [clienteTelefono, setClienteTelefono] = useState("");
   const [sucursalDestinoId, setSucursalDestinoId] = useState<number>(0);
   const [origenVenta, setOrigenVenta] = useState<"LEAD" | "PASILLO">("LEAD");
-  const [modeloOfrecido, setModeloOfrecido] = useState("");
-  const [precioOfrecido, setPrecioOfrecido] = useState("");
+  const [itemsForm, setItemsForm] = useState<ItemFormRow[]>([
+    { modelo_ofrecido: "", cantidad: "1", precio_unitario_usd: "", detalle_expansion: "" },
+  ]);
   const [formaPagoEst, setFormaPagoEst] = useState("Efectivo USD / Zelle");
   const [pagosEst, setPagosEst] = useState<PagoEstimadoForm[]>([
     { instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" },
@@ -339,8 +388,16 @@ export default function PaginaPreNotasVenta() {
     const prec = sp.get("precio");
     const sucId = sp.get("sucursal_id");
     const obs = sp.get("obs");
-    if (mod) setModeloOfrecido(mod);
-    if (prec) setPrecioOfrecido(prec);
+    if (mod || prec) {
+      setItemsForm([
+        {
+          modelo_ofrecido: mod || "",
+          cantidad: "1",
+          precio_unitario_usd: prec || "",
+          detalle_expansion: "",
+        },
+      ]);
+    }
     if (sucId && Number(sucId) > 0) setSucursalDestinoId(Number(sucId));
     if (obs) setObservaciones(obs);
     setVista("MIAS");
@@ -352,8 +409,9 @@ export default function PaginaPreNotasVenta() {
 
   // Modales
   const [pnEditar, setPnEditar] = useState<PreNotaItem | null>(null);
-  const [edModelo, setEdModelo] = useState("");
-  const [edPrecio, setEdPrecio] = useState("");
+  const [edItems, setEdItems] = useState<ItemFormRow[]>([
+    { modelo_ofrecido: "", cantidad: "1", precio_unitario_usd: "", detalle_expansion: "" },
+  ]);
   const [edOrigenVenta, setEdOrigenVenta] = useState<"LEAD" | "PASILLO">("LEAD");
   const [edNroCashea, setEdNroCashea] = useState("");
   const [edObs, setEdObs] = useState("");
@@ -425,7 +483,18 @@ export default function PaginaPreNotasVenta() {
   );
   const usaCasheaForm = indiceCashea >= 0;
 
-  const precioPromoNum = Number(precioOfrecido) || 0;
+  const totalEquiposForm = itemsForm.reduce(
+    (acc, it) => acc + Math.max(0, Math.floor(Number(it.cantidad) || 0)),
+    0
+  );
+  const totalGeneralForm = itemsForm.reduce(
+    (acc, it) =>
+      acc +
+      Math.max(0, Math.floor(Number(it.cantidad) || 0)) *
+        Math.max(0, Number(it.precio_unitario_usd) || 0),
+    0
+  );
+  const precioPromoNum = totalGeneralForm;
   const precioRegularCasheaUsd = useMemo(() => {
     if (!usaCasheaForm || precioPromoNum <= 0) return 0;
     return Number((precioPromoNum * (1 + recargoPct / 100)).toFixed(2));
@@ -528,6 +597,21 @@ export default function PaginaPreNotasVenta() {
               }
             : null;
 
+      const itemsValidos = itemsForm
+        .map((it) => ({
+          modelo_ofrecido: it.modelo_ofrecido.trim(),
+          cantidad: Math.max(1, Math.floor(Number(it.cantidad) || 1)),
+          precio_unitario_usd: Number(it.precio_unitario_usd),
+          detalle_expansion: it.detalle_expansion.trim(),
+        }))
+        .filter((it) => it.modelo_ofrecido.length >= 2 && it.precio_unitario_usd > 0);
+
+      if (itemsValidos.length === 0) {
+        setError("Agrega al menos 1 equipo válido con modelo y precio mayor a $0.");
+        setCreando(false);
+        return;
+      }
+
       const creada = await solicitarApi<PreNotaItem>("/api/pre-notas", {
         method: "POST",
         body: JSON.stringify({
@@ -536,8 +620,7 @@ export default function PaginaPreNotasVenta() {
           cliente_nombre: clienteNombre.trim(),
           cliente_cedula: clienteCedula.trim(),
           cliente_telefono: clienteTelefono.trim(),
-          modelo_ofrecido: modeloOfrecido.trim(),
-          precio_ofrecido_usd: Number(precioOfrecido),
+          items: itemsValidos,
           forma_pago_estimada: formaPagoEst.trim(),
           pagos_estimados: pagosValidos,
           usa_cashea: usaCasheaForm,
@@ -593,8 +676,9 @@ export default function PaginaPreNotasVenta() {
       setClienteNombre("");
       setClienteCedula("");
       setClienteTelefono("");
-      setModeloOfrecido("");
-      setPrecioOfrecido("");
+      setItemsForm([
+        { modelo_ofrecido: "", cantidad: "1", precio_unitario_usd: "", detalle_expansion: "" },
+      ]);
       setPagosEst([{ instrumento_id: "", metodo: "Efectivo USD", monto_usd: "", referencia: "" }]);
       setNumeroOrdenCashea("");
       setMetodoEntrega("Tienda");
@@ -628,8 +712,23 @@ export default function PaginaPreNotasVenta() {
 
   const abrirEditar = (pn: PreNotaItem) => {
     setPnEditar(pn);
-    setEdModelo(pn.modelo_ofrecido_actual);
-    setEdPrecio(String(pn.precio_ofrecido_actual_usd));
+    const baseItems: ItemFormRow[] =
+      Array.isArray(pn.items) && pn.items.length > 0
+        ? pn.items.map((it) => ({
+            modelo_ofrecido: it.modelo_ofrecido_actual,
+            cantidad: String(it.cantidad || 1),
+            precio_unitario_usd: String(it.precio_unitario_actual_usd),
+            detalle_expansion: it.detalle_expansion || "",
+          }))
+        : [
+            {
+              modelo_ofrecido: pn.modelo_ofrecido_actual,
+              cantidad: "1",
+              precio_unitario_usd: String(pn.precio_ofrecido_actual_usd),
+              detalle_expansion: "",
+            },
+          ];
+    setEdItems(baseItems);
     setEdOrigenVenta(pn.origen_venta === "PASILLO" ? "PASILLO" : "LEAD");
     setEdNroCashea(pn.numero_orden_cashea || "");
     setEdObs(pn.observaciones_online || "");
@@ -640,12 +739,23 @@ export default function PaginaPreNotasVenta() {
     e.preventDefault();
     if (!pnEditar) return;
     setError(null);
+    const itemsEditValidos = edItems
+      .map((it) => ({
+        modelo_ofrecido: it.modelo_ofrecido.trim(),
+        cantidad: Math.max(1, Math.floor(Number(it.cantidad) || 1)),
+        precio_unitario_usd: Number(it.precio_unitario_usd),
+        detalle_expansion: it.detalle_expansion.trim(),
+      }))
+      .filter((it) => it.modelo_ofrecido.length >= 2 && it.precio_unitario_usd > 0);
+    if (itemsEditValidos.length === 0) {
+      setError("La Pre-Nota debe tener al menos 1 equipo válido.");
+      return;
+    }
     try {
       const actualizada = await solicitarApi<PreNotaItem>(`/api/pre-notas/${pnEditar.id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          modelo_ofrecido_actual: edModelo.trim(),
-          precio_ofrecido_actual_usd: Number(edPrecio),
+          items: itemsEditValidos,
           origen_venta: edOrigenVenta,
           numero_orden_cashea: edNroCashea.trim().toUpperCase(),
           observaciones_online: edObs.trim(),
@@ -1101,51 +1211,187 @@ export default function PaginaPreNotasVenta() {
                   </div>
                 </div>
               )}
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Seleccionar Modelo Disponible (opcional)</label>
-                <select
-                  value=""
-                  onChange={(e) => {
-                    const idx = Number(e.target.value);
-                    const m = catalogo[idx];
-                    if (m) {
-                      setModeloOfrecido(`${m.etiqueta}${m.configuracion ? ` (${m.configuracion})` : ""}`);
-                      if (m.precio_lista_usd > 0) setPrecioOfrecido(String(m.precio_lista_usd));
+              <div className="sm:col-span-2 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-black text-[#001D3D] uppercase">
+                    Equipos de la Pre-Nota *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setItemsForm((prev) => [
+                        ...prev,
+                        { modelo_ofrecido: "", cantidad: "1", precio_unitario_usd: "", detalle_expansion: "" },
+                      ])
                     }
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50"
-                >
-                  <option value="">— Elegir del inventario disponible ({catalogo.length} modelos) —</option>
-                  {catalogo.map((m, idx) => (
-                    <option key={idx} value={idx}>
-                      {m.etiqueta} · {m.configuracion || m.procesador} · {fmtUsd(m.precio_lista_usd)} ({m.stock_disponible} disp.)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Modelo Ofrecido *</label>
-                <input
-                  type="text"
-                  required
-                  value={modeloOfrecido}
-                  onChange={(e) => setModeloOfrecido(e.target.value)}
-                  placeholder="Ej. Lenovo ThinkPad T495 Ryzen 5 16GB/256GB"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Precio Ofrecido (USD) *</label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  step="0.01"
-                  value={precioOfrecido}
-                  onChange={(e) => setPrecioOfrecido(e.target.value)}
-                  placeholder="325.00"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 tabular-nums"
-                />
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#003566] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#001D3D] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Agregar otro equipo
+                  </button>
+                </div>
+
+                <div>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const idx = Number(e.target.value);
+                      const m = catalogo[idx];
+                      if (!m) return;
+                      const label = `${m.etiqueta}${m.configuracion ? ` (${m.configuracion})` : ""}`;
+                      const precStr = m.precio_lista_usd > 0 ? String(m.precio_lista_usd) : "";
+                      setItemsForm((prev) => {
+                        const emptyIdx = prev.findIndex((r) => !r.modelo_ofrecido.trim());
+                        if (emptyIdx >= 0) {
+                          const next = [...prev];
+                          next[emptyIdx] = {
+                            ...next[emptyIdx],
+                            modelo_ofrecido: label,
+                            precio_unitario_usd: precStr || next[emptyIdx].precio_unitario_usd,
+                          };
+                          return next;
+                        }
+                        return [
+                          ...prev,
+                          {
+                            modelo_ofrecido: label,
+                            cantidad: "1",
+                            precio_unitario_usd: precStr,
+                            detalle_expansion: "",
+                          },
+                        ];
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                  >
+                    <option value="">— Agregar rápido desde inventario disponible ({catalogo.length} modelos) —</option>
+                    {catalogo.map((m, idx) => (
+                      <option key={idx} value={idx}>
+                        {m.etiqueta} · {m.configuracion || m.procesador} · {fmtUsd(m.precio_lista_usd)} ({m.stock_disponible} disp.)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  {itemsForm.map((row, idx) => {
+                    const cantNum = Math.max(1, Math.floor(Number(row.cantidad) || 1));
+                    const precNum = Math.max(0, Number(row.precio_unitario_usd) || 0);
+                    const subUsd = cantNum * precNum;
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black text-[#003566]">
+                            Equipo #{idx + 1}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-black text-emerald-700 tabular-nums">
+                              Subtotal: {fmtUsd(subUsd)}
+                            </span>
+                            {itemsForm.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setItemsForm((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title="Eliminar equipo"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          required
+                          value={row.modelo_ofrecido}
+                          onChange={(e) =>
+                            setItemsForm((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, modelo_ofrecido: e.target.value } : r
+                              )
+                            )
+                          }
+                          placeholder="Modelo / Configuración (ej. Lenovo ThinkPad Yoga 11e 8GB/128GB)"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                        />
+                        <div className="grid grid-cols-12 gap-2">
+                          <div className="col-span-3">
+                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                              Cantidad *
+                            </label>
+                            <input
+                              type="number"
+                              required
+                              min={1}
+                              step={1}
+                              value={row.cantidad}
+                              onChange={(e) =>
+                                setItemsForm((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, cantidad: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs tabular-nums"
+                            />
+                          </div>
+                          <div className="col-span-4">
+                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                              Precio Unit. ($) *
+                            </label>
+                            <input
+                              type="number"
+                              required
+                              min={1}
+                              step="0.01"
+                              value={row.precio_unitario_usd}
+                              onChange={(e) =>
+                                setItemsForm((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, precio_unitario_usd: e.target.value } : r
+                                  )
+                                )
+                              }
+                              placeholder="250.00"
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs tabular-nums"
+                            />
+                          </div>
+                          <div className="col-span-5">
+                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                              Expansión / Nota (opc.)
+                            </label>
+                            <input
+                              type="text"
+                              value={row.detalle_expansion}
+                              onChange={(e) =>
+                                setItemsForm((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, detalle_expansion: e.target.value } : r
+                                  )
+                                )
+                              }
+                              placeholder="Ej. +8GB RAM / SSD 512GB"
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl bg-[#001D3D] px-3.5 py-2 text-xs text-white">
+                  <span className="font-bold">
+                    Total Equipos: <b className="text-amber-300">{totalEquiposForm}</b>
+                  </span>
+                  <span className="font-black text-emerald-300 tabular-nums">
+                    Total General: {fmtUsd(totalGeneralForm)}
+                  </span>
+                </div>
               </div>
 
               {/* Multi-Pagos Estimados + Proceso Cashea */}
@@ -1886,7 +2132,7 @@ export default function PaginaPreNotasVenta() {
       {/* Modal Editar Pre-Nota Online */}
       {pnEditar && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form onSubmit={guardarEdicion} className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+          <form onSubmit={guardarEdicion} className="bg-white rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-[#000814]">Editar {pnEditar.codigo}</h3>
               <button type="button" onClick={() => setPnEditar(null)} className="text-slate-400">
@@ -1897,27 +2143,103 @@ export default function PaginaPreNotasVenta() {
               La oferta original ({pnEditar.modelo_ofrecido_original} · {fmtUsd(pnEditar.precio_ofrecido_original_usd)}) permanece intacta en auditoría.
             </p>
             <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Modelo Actual *</label>
-                <input
-                  type="text"
-                  required
-                  value={edModelo}
-                  onChange={(e) => setEdModelo(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Precio Actual (USD) *</label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  step="0.01"
-                  value={edPrecio}
-                  onChange={(e) => setEdPrecio(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="flex items-center justify-between">
+                  <label className="font-black text-[#001D3D] uppercase">Equipos ({edItems.reduce((a, r) => a + Math.max(1, Number(r.cantidad) || 1), 0)})</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEdItems((prev) => [
+                        ...prev,
+                        { modelo_ofrecido: "", cantidad: "1", precio_unitario_usd: "", detalle_expansion: "" },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#003566] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#001D3D] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Agregar otro equipo
+                  </button>
+                </div>
+                {edItems.map((row, idx) => (
+                  <div key={idx} className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black text-[#003566]">Equipo #{idx + 1}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-black text-emerald-700 tabular-nums">
+                          {fmtUsd(Math.max(1, Number(row.cantidad) || 1) * (Number(row.precio_unitario_usd) || 0))}
+                        </span>
+                        {edItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setEdItems((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      value={row.modelo_ofrecido}
+                      onChange={(e) =>
+                        setEdItems((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, modelo_ofrecido: e.target.value } : r))
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <div className="grid grid-cols-12 gap-2">
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        step={1}
+                        value={row.cantidad}
+                        onChange={(e) =>
+                          setEdItems((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, cantidad: e.target.value } : r))
+                          )
+                        }
+                        placeholder="Cant."
+                        className="col-span-3 px-2 py-1.5 rounded-lg border border-slate-300 text-xs tabular-nums"
+                      />
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        step="0.01"
+                        value={row.precio_unitario_usd}
+                        onChange={(e) =>
+                          setEdItems((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, precio_unitario_usd: e.target.value } : r))
+                          )
+                        }
+                        placeholder="Precio Unit."
+                        className="col-span-4 px-2 py-1.5 rounded-lg border border-slate-300 text-xs tabular-nums"
+                      />
+                      <input
+                        type="text"
+                        value={row.detalle_expansion}
+                        onChange={(e) =>
+                          setEdItems((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, detalle_expansion: e.target.value } : r))
+                          )
+                        }
+                        placeholder="Expansión (opc.)"
+                        className="col-span-5 px-2 py-1.5 rounded-lg border border-slate-300 text-xs"
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between rounded-lg bg-[#001D3D] px-3 py-1.5 text-[11px] text-white">
+                  <span>
+                    Total Equipos: <b>{edItems.reduce((a, r) => a + Math.max(1, Number(r.cantidad) || 1), 0)}</b>
+                  </span>
+                  <span className="font-black text-emerald-300 tabular-nums">
+                    Total: {fmtUsd(edItems.reduce((a, r) => a + Math.max(1, Number(r.cantidad) || 1) * (Number(r.precio_unitario_usd) || 0), 0))}
+                  </span>
+                </div>
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Origen de la Venta</label>

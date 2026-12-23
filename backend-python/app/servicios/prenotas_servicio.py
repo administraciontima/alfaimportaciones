@@ -13,7 +13,7 @@ from app.configuracion import configuracion
 from app.modelos import RolUsuario, Sucursal, Usuario
 from app.modelos_finanzas import Venta, VentaDetalle
 from app.modelos_logistica import Equipo, EstadoEquipo
-from app.modelos_prenotas import EstadoPreNota, PreNotaHistorial, PreNotaVenta
+from app.modelos_prenotas import EstadoPreNota, PreNotaHistorial, PreNotaItem, PreNotaVenta
 from app.servicios.supabase_storage import obtener_url_firmada_cedula
 
 HORAS_VIGENCIA_PRENOTA = 48
@@ -176,12 +176,65 @@ def _segundos_restantes(pn: PreNotaVenta) -> int:
     return max(0, diff)
 
 
+def serializar_items_prenota(pn: PreNotaVenta) -> list[dict[str, Any]]:
+    raw_items = list(getattr(pn, "items", None) or [])
+    if raw_items:
+        raw_items.sort(key=lambda x: (int(x.orden or 1), int(x.id or 0)))
+        return [
+            {
+                "id": it.id,
+                "orden": int(it.orden or idx + 1),
+                "modelo_ofrecido_original": it.modelo_ofrecido_original,
+                "modelo_ofrecido_actual": it.modelo_ofrecido_actual,
+                "cantidad": int(it.cantidad or 1),
+                "precio_unitario_original_usd": float(_q2(it.precio_unitario_original_usd)),
+                "precio_unitario_actual_usd": float(_q2(it.precio_unitario_actual_usd)),
+                "subtotal_usd": float(_q2(it.subtotal_usd)),
+                "detalle_expansion": (it.detalle_expansion or "").strip(),
+            }
+            for idx, it in enumerate(raw_items)
+        ]
+    # Fallback 100% compatible con Pre-Notas históricas sin filas en pre_nota_items
+    return [
+        {
+            "id": None,
+            "orden": 1,
+            "modelo_ofrecido_original": pn.modelo_ofrecido_original,
+            "modelo_ofrecido_actual": pn.modelo_ofrecido_actual,
+            "cantidad": 1,
+            "precio_unitario_original_usd": float(_q2(pn.precio_ofrecido_original_usd)),
+            "precio_unitario_actual_usd": float(_q2(pn.precio_ofrecido_actual_usd)),
+            "subtotal_usd": float(_q2(pn.precio_ofrecido_actual_usd)),
+            "detalle_expansion": "",
+        }
+    ]
+
+
+def resumen_modelos_prenota(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return ""
+    if len(items) == 1 and int(items[0].get("cantidad") or 1) == 1:
+        mod = str(items[0].get("modelo_ofrecido_actual") or items[0].get("modelo_ofrecido") or "").strip()
+        exp = str(items[0].get("detalle_expansion") or "").strip()
+        return (f"{mod} ({exp})" if exp and exp.lower() not in mod.lower() else mod)[:220]
+    partes = []
+    for it in items:
+        cant = int(it.get("cantidad") or 1)
+        mod = str(it.get("modelo_ofrecido_actual") or it.get("modelo_ofrecido") or "").strip()
+        exp = str(it.get("detalle_expansion") or "").strip()
+        etq = f"{mod} ({exp})" if exp and exp.lower() not in mod.lower() else mod
+        partes.append(f"{cant}x {etq}")
+    return " + ".join(partes)[:220]
+
+
 def serializar_prenota(
     pn: PreNotaVenta,
     *,
     incluir_historial: bool = False,
     incluir_comparativa_venta: bool = False,
 ) -> dict[str, Any]:
+    items_ser = serializar_items_prenota(pn)
+    cantidad_equipos_total = sum(int(it["cantidad"]) for it in items_ser)
     foto_firmada = obtener_url_firmada_cedula(pn.foto_cedula_url)
     foto_comp_raw = getattr(pn, "foto_comprobante_url", None)
     foto_comp_firmada = obtener_url_firmada_cedula(foto_comp_raw) if foto_comp_raw else None
@@ -237,6 +290,8 @@ def serializar_prenota(
         # Oferta Vigente
         "modelo_ofrecido_actual": pn.modelo_ofrecido_actual,
         "precio_ofrecido_actual_usd": float(_q2(pn.precio_ofrecido_actual_usd)),
+        "cantidad_equipos_total": cantidad_equipos_total,
+        "items": items_ser,
         "forma_pago_estimada": pn.forma_pago_estimada,
         "pagos_estimados": pagos_est,
         "usa_cashea": usa_cashea_val,
@@ -303,6 +358,18 @@ def serializar_prenota(
     return data
 
 
+def _coincide_modelo_item(modelo_item: str, modelo_equipo: str) -> bool:
+    a = (modelo_item or "").strip().lower()
+    b = (modelo_equipo or "").strip().lower()
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    toks_a = {t for t in a.replace("/", " ").replace("-", " ").replace("(", " ").replace(")", " ").split() if len(t) >= 2}
+    toks_b = {t for t in b.replace("/", " ").replace("-", " ").replace("(", " ").replace(")", " ").split() if len(t) >= 2}
+    return bool(toks_a and toks_b and len(toks_a & toks_b) >= min(2, len(toks_b)))
+
+
 def validar_y_preparar_prenota_para_venta(
     bd: Session,
     *,
@@ -312,12 +379,16 @@ def validar_y_preparar_prenota_para_venta(
 ) -> PreNotaVenta:
     """
     Valida que la Pre-Nota esté PENDIENTE y dentro de sus 48h vigentes antes de crear la Venta.
+    Valida cantidad exacta de equipos físicos (soporte multi-equipo), seriales no duplicados y tienda destino.
     Si venció, persiste VENCIMIENTO_AUTO_48H y rechaza con 422.
     Si cambió de modelo en tienda y no trae motivo_cambio_tienda, rechaza con 422.
     """
     pn = (
         bd.query(PreNotaVenta)
-        .options(joinedload(PreNotaVenta.asesor_online))
+        .options(
+            joinedload(PreNotaVenta.asesor_online),
+            joinedload(PreNotaVenta.items),
+        )
         .filter(PreNotaVenta.id == pre_nota_id)
         .first()
     )
@@ -343,13 +414,60 @@ def validar_y_preparar_prenota_para_venta(
             detail="Para cerrar una Pre-Nota en tienda debes seleccionar al menos un equipo físico con Serial real.",
         )
 
-    modelo_prenota_norm = (pn.modelo_ofrecido_actual or "").strip().lower()
+    # Validar seriales no duplicados
+    vistos_ids: set[int] = set()
+    vistos_seriales: set[str] = set()
+    for eq in equipos_seleccionados:
+        sn = (eq.serial or "").strip().upper()
+        if eq.id in vistos_ids or (sn and sn in vistos_seriales):
+            raise HTTPException(
+                status_code=422,
+                detail=f"El serial '{eq.serial}' está duplicado en el cierre de la Pre-Nota {pn.codigo}. Cada unidad debe tener un serial distinto.",
+            )
+        vistos_ids.add(eq.id)
+        if sn:
+            vistos_seriales.add(sn)
+
+    # Validar cantidad exacta de unidades físicas requeridas por la Pre-Nota
+    items_pn = list(getattr(pn, "items", None) or [])
+    cantidad_requerida = sum(int(it.cantidad or 1) for it in items_pn) if items_pn else 1
+    if len(equipos_seleccionados) != cantidad_requerida:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"La Pre-Nota {pn.codigo} requiere exactamente {cantidad_requerida} equipo(s) físico(s) "
+                f"con serial único (seleccionaste {len(equipos_seleccionados)})."
+            ),
+        )
+
+    # Validar pertenencia a sucursal destino y estado LISTO/DISPONIBLE
+    for eq in equipos_seleccionados:
+        if eq.ubicacion_id != pn.sucursal_destino_id:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"El equipo '{eq.serial}' no pertenece a la sucursal destino de la Pre-Nota {pn.codigo}."
+                ),
+            )
+        if (eq.estado or "").strip().upper() not in (EstadoEquipo.LISTO.value, "DISPONIBLE"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"El equipo '{eq.serial}' no está en estado LISTO (estado actual: {eq.estado}).",
+            )
+
     modelos_vendidos = [f"{e.marca} {e.modelo}".strip().lower() for e in equipos_seleccionados]
-    coincide_modelo = any(
-        modelo_prenota_norm in m or m in modelo_prenota_norm
-        for m in modelos_vendidos
-        if m and modelo_prenota_norm
-    )
+    if items_pn:
+        coincide_modelo = all(
+            any(_coincide_modelo_item(it.modelo_ofrecido_actual, m) for m in modelos_vendidos)
+            for it in items_pn
+        )
+    else:
+        modelo_prenota_norm = (pn.modelo_ofrecido_actual or "").strip().lower()
+        coincide_modelo = any(
+            _coincide_modelo_item(modelo_prenota_norm, m)
+            for m in modelos_vendidos
+        )
+
     if not coincide_modelo and not (motivo_cambio_tienda or "").strip():
         raise HTTPException(
             status_code=422,
@@ -376,13 +494,19 @@ def cerrar_prenota_con_venta(
     precio_prenota = _q2(pn.precio_ofrecido_actual_usd)
     precio_original = _q2(pn.precio_ofrecido_original_usd)
 
-    modelo_prenota_norm = (pn.modelo_ofrecido_actual or "").strip().lower()
+    items_pn = list(getattr(pn, "items", None) or [])
     modelos_norm = [f"{e.marca} {e.modelo}".strip().lower() for e in equipos_vendidos]
-    cambio_modelo = not any(
-        modelo_prenota_norm in m or m in modelo_prenota_norm
-        for m in modelos_norm
-        if m and modelo_prenota_norm
-    )
+    if items_pn:
+        cambio_modelo = not all(
+            any(_coincide_modelo_item(it.modelo_ofrecido_actual, m) for m in modelos_norm)
+            for it in items_pn
+        )
+    else:
+        modelo_prenota_norm = (pn.modelo_ofrecido_actual or "").strip().lower()
+        cambio_modelo = not any(
+            _coincide_modelo_item(modelo_prenota_norm, m)
+            for m in modelos_norm
+        )
     cambio_precio = abs(precio_vendido - precio_prenota) > Decimal("0.01") or abs(precio_vendido - precio_original) > Decimal("0.01")
     tiene_diff = bool(cambio_modelo or cambio_precio)
 

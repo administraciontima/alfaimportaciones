@@ -587,6 +587,33 @@ def asegurar_columnas_compatibles() -> None:
                         text(f"ALTER TABLE pre_notas_venta ADD COLUMN {col_nombre} {col_def}")
                     )
 
+        # Migración idempotente: poblar pre_nota_items para toda Pre-Nota histórica que aún no tenga ítems
+        if inspector.has_table("pre_nota_items"):
+            with motor.begin() as conexion:
+                conexion.execute(
+                    text(
+                        """
+                        INSERT INTO pre_nota_items (
+                            pre_nota_id, orden,
+                            modelo_ofrecido_original, modelo_ofrecido_actual,
+                            cantidad,
+                            precio_unitario_original_usd, precio_unitario_actual_usd,
+                            subtotal_usd, detalle_expansion
+                        )
+                        SELECT
+                            p.id, 1,
+                            p.modelo_ofrecido_original, p.modelo_ofrecido_actual,
+                            1,
+                            p.precio_ofrecido_original_usd, p.precio_ofrecido_actual_usd,
+                            p.precio_ofrecido_actual_usd, ''
+                        FROM pre_notas_venta p
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM pre_nota_items i WHERE i.pre_nota_id = p.id
+                        )
+                        """
+                    )
+                )
+
     if inspector.has_table("ordenes_recepcion_tecnica"):
         columnas_ort = {col["name"] for col in inspector.get_columns("ordenes_recepcion_tecnica")}
         nuevas_ort = [
