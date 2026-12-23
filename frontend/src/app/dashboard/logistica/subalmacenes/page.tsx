@@ -720,8 +720,24 @@ export default function PaginaSubAlmacenesGuaparo() {
                               </button>
                             </>
                           )}
+                          {tabActiva === "PRODUCTO_TERMINADO" && (
+                            <button
+                              type="button"
+                              onClick={() => void moverEquipo(eq, "INCIDENCIAS")}
+                              className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold cursor-pointer"
+                            >
+                              A Incidencias
+                            </button>
+                          )}
                           {tabActiva === "INCIDENCIAS" && (
                             <>
+                              <button
+                                type="button"
+                                onClick={() => setEqDonante(eq)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                              >
+                                <Wrench className="w-3 h-3" /> Extraer Pieza
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => void moverEquipo(eq, "PREPARACION")}
@@ -1054,7 +1070,7 @@ export default function PaginaSubAlmacenesGuaparo() {
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <form onSubmit={ejecutarExtraccionCementerio} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-black text-[#003566]">Extraer Pieza de Donante ({eqDonante.serial})</h2>
+              <h2 className="text-base font-black text-[#003566]">Extraer Pieza ({eqDonante.serial})</h2>
               <button type="button" onClick={() => setEqDonante(null)}>
                 <X className="w-5 h-5 text-slate-500" />
               </button>

@@ -763,11 +763,31 @@ def mover_equipo_subalmacen(
         raise HTTPException(status_code=404, detail="Equipo no encontrado.")
 
     dest = destino_sub_almacen.strip().upper()
+    sub_anterior = resolver_sub_almacen_equipo(eq)
+    est_anterior = (eq.estado or "").strip().upper()
+    venia_de_terminado = (
+        sub_anterior == SubAlmacenGuaparo.PRODUCTO_TERMINADO.value
+        or est_anterior == EstadoEquipo.LISTO.value
+    )
     costo_actual = _q2(eq.costo_final_usd if _q2(eq.costo_final_usd) > 0 else (eq.costo_base_usd or eq.costo_compra_usd))
 
     if dest == SubAlmacenGuaparo.INCIDENCIAS.value:
         eq.sub_almacen = SubAlmacenGuaparo.INCIDENCIAS.value
         eq.estado = EstadoEquipo.POR_INCIDENCIA.value
+        eq.valor_remanente_usd = costo_actual
+        if venia_de_terminado and costo_actual > Decimal("0.00"):
+            crear_asiento_contable(
+                bd=bd,
+                usuario=usuario,
+                fecha_op=_hoy_ve(),
+                descripcion=f"Reclasificación Producto Terminado -> Incidencias ({eq.serial})",
+                origen_tipo="RECLASIFICACION_INCIDENCIAS",
+                origen_id=eq.id,
+                lineas=[
+                    {"cuenta_codigo": "1.1.04", "debe_usd": costo_actual, "haber_usd": Decimal("0.00"), "nota": f"Ingreso Incidencias {eq.serial}"},
+                    {"cuenta_codigo": "1.1.03", "debe_usd": Decimal("0.00"), "haber_usd": costo_actual, "nota": f"Salida Producto Terminado {eq.serial}"},
+                ],
+            )
         registrar_evento_costo(
             bd,
             equipo_id=eq.id,
@@ -833,12 +853,18 @@ def extraer_componente_cementerio(
     donante = bd.query(Equipo).filter(Equipo.id == equipo_donante_id).first()
     if donante is None:
         raise HTTPException(status_code=404, detail="Equipo donante no encontrado.")
-    if resolver_sub_almacen_equipo(donante) != SubAlmacenGuaparo.CEMENTERIO.value:
-        raise HTTPException(status_code=422, detail="El equipo donante debe estar en el sub-almacén CEMENTERIO.")
+    sub_donante = resolver_sub_almacen_equipo(donante)
+    if sub_donante not in (SubAlmacenGuaparo.CEMENTERIO.value, SubAlmacenGuaparo.INCIDENCIAS.value):
+        raise HTTPException(
+            status_code=422,
+            detail="El equipo debe estar en el sub-almacén INCIDENCIAS o CEMENTERIO para extraer componentes.",
+        )
 
     remanente = _q2(donante.valor_remanente_usd)
     if remanente <= Decimal("0.00"):
-        raise HTTPException(status_code=422, detail="El equipo donante ya no tiene valor remanente disponible ($0.00).")
+        remanente = _q2(donante.costo_final_usd or donante.costo_base_usd or donante.costo_compra_usd)
+    if remanente <= Decimal("0.00"):
+        raise HTTPException(status_code=422, detail="El equipo ya no tiene valor remanente disponible ($0.00).")
 
     sku_norm = sku.strip().upper()
     tab = bd.query(TabuladorComponente).filter(TabuladorComponente.sku == sku_norm, TabuladorComponente.activo.is_(True)).first()
@@ -852,9 +878,22 @@ def extraer_componente_cementerio(
 
     donante.valor_remanente_usd = nuevo_remanente
     donante.costo_final_usd = nuevo_remanente
+    # Ajustar costo_prep_usd / costo_base_usd para que al repreparar luego no duplique el costo extraído
+    prep_act = _q2(donante.costo_prep_usd or donante.costo_componentes_usd)
+    if prep_act >= costo_extraido:
+        donante.costo_prep_usd = _q2(prep_act - costo_extraido)
+        donante.costo_componentes_usd = donante.costo_prep_usd
+    else:
+        resto_base = _q2(costo_extraido - prep_act)
+        donante.costo_prep_usd = Decimal("0.00")
+        donante.costo_componentes_usd = Decimal("0.00")
+        base_act = _q2(donante.costo_base_usd or donante.costo_compra_usd)
+        donante.costo_base_usd = max(Decimal("0.00"), _q2(base_act - resto_base))
     dest = destino_tipo.strip().upper()
     asiento_id = None
-    ref_des = f"CEM-{donante.serial}"
+    es_inc = sub_donante == SubAlmacenGuaparo.INCIDENCIAS.value
+    ref_des = f"{'INC' if es_inc else 'CEM'}-{donante.serial}"
+    etiqueta_origen = "Incidencias" if es_inc else "Cementerio"
 
     if dest == "COMPONENTES":
         ingresar_componente_ponderado(
@@ -866,19 +905,19 @@ def extraer_componente_cementerio(
             costo_total_entrada_usd=costo_extraido,
             sucursal_id=donante.ubicacion_id,
             referencia=ref_des,
-            motivo=f"Deshuese desde Cementerio ({donante.serial})",
+            motivo=f"Extracción desde {etiqueta_origen} ({donante.serial})",
             usuario_id=usuario.id,
         )
         asiento = crear_asiento_contable(
             bd=bd,
             usuario=usuario,
             fecha_op=_hoy_ve(),
-            descripcion=f"Deshuese Cementerio {donante.serial} -> COMPONENTES ({tab.sku})",
-            origen_tipo="CEMENTERIO_EXTRACCION",
+            descripcion=f"Extracción {etiqueta_origen} {donante.serial} -> COMPONENTES ({tab.sku})",
+            origen_tipo="INCIDENCIAS_EXTRACCION" if es_inc else "CEMENTERIO_EXTRACCION",
             origen_id=donante.id,
             lineas=[
                 {"cuenta_codigo": "1.1.05", "debe_usd": costo_extraido, "haber_usd": Decimal("0.00"), "nota": f"Pieza {tab.sku}"},
-                {"cuenta_codigo": "1.1.04", "debe_usd": Decimal("0.00"), "haber_usd": costo_extraido, "nota": f"Donante {donante.serial}"},
+                {"cuenta_codigo": "1.1.04", "debe_usd": Decimal("0.00"), "haber_usd": costo_extraido, "nota": f"Equipo {donante.serial} ({etiqueta_origen})"},
             ],
         )
         asiento_id = asiento.id
