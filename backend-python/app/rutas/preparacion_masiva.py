@@ -150,7 +150,7 @@ def _detectar_gpu_dedicada(gpu_texto: str) -> tuple[bool, str]:
 
 
 def _limpiar_marca_modelo_mesh(marca: str, modelo: str) -> tuple[str, str]:
-    m_clean = re.sub(r"\bInc\.?\b", "", (marca or ""), flags=re.IGNORECASE).strip().upper()
+    m_clean = re.sub(r"\bInc\.?", "", (marca or ""), flags=re.IGNORECASE).strip(" .").upper()
     mod_clean = re.sub(r"\b(Dell|HP|Hewlett-Packard)\s+Inc\.?\s*", "", (modelo or ""), flags=re.IGNORECASE).strip()
     if m_clean and mod_clean.upper().startswith(f"{m_clean} "):
         mod_clean = mod_clean[len(m_clean):].strip()
