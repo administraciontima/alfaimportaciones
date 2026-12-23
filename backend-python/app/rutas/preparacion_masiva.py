@@ -817,7 +817,8 @@ async def confirmar_carga_masiva_preparacion(
                 eq.nota = f"{eq.nota} | {nota_corr}".strip(" |") if eq.nota else nota_corr
 
             if fila["marca_modelo"]:
-                eq.modelo = fila["marca_modelo"][:160]
+                modelo_limpio = re.sub(r"\bDell\s+Inc\.?\s*", "", fila["marca_modelo"], flags=re.IGNORECASE).strip()
+                eq.modelo = modelo_limpio[:160]
             eq.windows_os = ficha["windows_os"][:120]
             eq.licencia_bios = ficha["licencia_bios"][:120]
             eq.gpu_video = ficha["gpu_video"][:180]
@@ -828,6 +829,52 @@ async def confirmar_carga_masiva_preparacion(
             eq.observaciones_tecnico = ficha["observaciones_tecnico"]
             eq.fecha_revision_tecnica = hoy
             eq.tecnico_revision = (fila["tecnico"] or usuario_actual.nombre)[:120]
+
+            # Sincronizar ficha estructurada (CPU, RAM, SSD, configuración) desde diagnóstico de preparación
+            if ficha["procesador"]:
+                eq.procesador = ficha["procesador"][:120]
+                cpu_up = ficha["procesador"].upper()
+                if "INTEL" in cpu_up or re.search(r"\bI[3579]\b|CELERON|PENTIUM|XEON", cpu_up):
+                    eq.marca_cpu = "Intel"
+                elif "AMD" in cpu_up or "RYZEN" in cpu_up:
+                    eq.marca_cpu = "AMD"
+                m_i = re.search(r"\bI([3579])[- ]?(\d{4,5})([A-Z]*)\b", cpu_up)
+                if m_i:
+                    eq.familia_cpu = f"Core i{m_i.group(1)}"
+                    gen_n = int(m_i.group(2)[:2]) if len(m_i.group(2)) == 5 else int(m_i.group(2)[0])
+                    eq.generacion_cpu = f"{gen_n}va Gen" if gen_n == 8 else f"{gen_n}th Gen"
+                    if "H" in m_i.group(3):
+                        eq.es_serie_h = True
+
+            if ficha["ram_detectada"]:
+                m_ram_tot = re.search(r"\((\d+)\s*GB\s*TOTAL\)", ficha["ram_detectada"], re.IGNORECASE) or re.search(
+                    r"(\d+)\s*GB", ficha["ram_detectada"], re.IGNORECASE
+                )
+                if m_ram_tot:
+                    eq.ram_gb = int(m_ram_tot.group(1))
+                for t_ram in ("LPDDR5", "DDR5", "LPDDR4", "DDR4", "DDR3"):
+                    if t_ram in ficha["ram_detectada"].upper():
+                        eq.tipo_ram = t_ram
+                        break
+
+            if ficha["disco_detectado"]:
+                d_up = ficha["disco_detectado"].upper()
+                if re.search(r"\b1\s*TB\b|\b1000\s*G|\b1024\s*G|\(9[0-9]{2}GB\)", d_up):
+                    eq.ssd_gb = 1000
+                elif re.search(r"512\s*G|\(4[6-9]\dGB\)|\(50\dGB\)", d_up):
+                    eq.ssd_gb = 512
+                elif re.search(r"256\s*G|\(23[0-9]GB\)|\(24[0-9]GB\)|\(25[0-6]GB\)", d_up):
+                    eq.ssd_gb = 256
+                elif re.search(r"128\s*G|\(11[0-9]GB\)|\(12[0-8]GB\)", d_up):
+                    eq.ssd_gb = 128
+
+            if eq.ram_gb or eq.ssd_gb:
+                partes_cfg = []
+                if eq.ram_gb:
+                    partes_cfg.append(f"{eq.ram_gb}GB RAM {eq.tipo_ram or 'DDR4'}")
+                if eq.ssd_gb:
+                    partes_cfg.append("1TB SSD" if eq.ssd_gb >= 1000 else f"{eq.ssd_gb}GB SSD")
+                eq.configuracion = " / ".join(partes_cfg)[:255]
 
             specs_partes = [
                 f"CPU: {ficha['procesador']}" if ficha["procesador"] else "",
