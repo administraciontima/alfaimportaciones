@@ -1007,6 +1007,23 @@ async def confirmar_carga_masiva_preparacion(
                         usuario_id=usuario_actual.id,
                     )
                 )
+                # Mantener sincronizado StockComponentePonderado (Sub-Almacenes) con el Kardex
+                from app.modelos_logistica import StockComponentePonderado
+
+                st_p = (
+                    bd.query(StockComponentePonderado)
+                    .filter(
+                        StockComponentePonderado.sku == comp["sku"],
+                        StockComponentePonderado.sucursal_id == comp["almacen_id"],
+                    )
+                    .first()
+                )
+                if st_p is not None and int(st_p.cantidad or 0) > 0:
+                    nueva_cant = max(0, int(st_p.cantidad) - int(comp["cantidad"]))
+                    st_p.cantidad = nueva_cant
+                    st_p.valor_total_usd = (
+                        Decimal(nueva_cant) * Decimal(str(st_p.costo_promedio_usd or costo_unit))
+                    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 if costo_linea > 0:
                     cuenta_eq = "1.1.03" if estado_destino == EstadoEquipo.LISTO.value else "1.1.04"
                     crear_asiento_contable(
