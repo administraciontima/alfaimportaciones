@@ -571,6 +571,24 @@ def _analizar_lote_preparacion(
                     stock_cache[clave_stock] = calcular_stock_componente(bd, art.id, suc_id)
                 disponible_actual = stock_cache[clave_stock] - consumo_acumulado[clave_stock]
                 if disponible_actual < cant_comp:
+                    # Fallback automático para SKU genérico SSD-256-ALL -> discos M.2 256GB disponibles
+                    fallbacks_genericos: dict[str, tuple[str, ...]] = {
+                        "SSD-256-ALL": ("SSD-256-M2SATA", "SSD-256-NVME", "SSD-256-SATA"),
+                    }
+                    for sku_fb in fallbacks_genericos.get(art.sku.upper(), ()):
+                        art_fb = mapa_sku.get(sku_fb)
+                        if art_fb is None:
+                            continue
+                        ck_fb = (art_fb.id, suc_id)
+                        if ck_fb not in stock_cache:
+                            stock_cache[ck_fb] = calcular_stock_componente(bd, art_fb.id, suc_id)
+                        disp_fb = stock_cache[ck_fb] - consumo_acumulado[ck_fb]
+                        if disp_fb >= cant_comp:
+                            art = art_fb
+                            clave_stock = ck_fb
+                            disponible_actual = disp_fb
+                            break
+                if disponible_actual < cant_comp:
                     errores.append(
                         f"{etiqueta_par}: stock insuficiente de '{art.sku}' en {suc_nombre} "
                         f"(disponible: {max(0, disponible_actual)}, requerido: {cant_comp})."
