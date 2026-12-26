@@ -7,12 +7,14 @@ import {
   CheckCircle2,
   Copy,
   FileDown,
+  History,
   Loader2,
   RotateCcw,
   ShieldAlert,
   Wrench,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalGarantiaHistorica from "@/componentes/ModalGarantiaHistorica";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   copiarTextoPortapapeles,
@@ -73,6 +75,11 @@ export default function PaginaDevolucionesGarantias() {
   const { usuario } = usarSesion();
   const esAdmin = usuario ? esRolAdministrativo(usuario.rol) : false;
   const verCostos = usuario ? puedeVerCostos(usuario.rol) : false;
+  const puedeAprobarExcepcion =
+    usuario?.rol === "DIRECCION" ||
+    usuario?.rol === "ADMINISTRACION" ||
+    usuario?.rol === "DIRECTOR";
+  const [modalHistorica, setModalHistorica] = useState(false);
 
   const [devoluciones, setDevoluciones] = useState<DevolucionGarantiaResumen[]>([]);
   const [ventas, setVentas] = useState<VentaResumen[]>([]);
@@ -300,6 +307,14 @@ export default function PaginaDevolucionesGarantias() {
             Flujo guiado para cambios iguales, garantías de componentes, upgrades, downgrades y reembolsos totales.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setModalHistorica(true)}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold shadow-sm cursor-pointer"
+        >
+          <History className="w-4 h-4" />
+          Garantía Histórica (Nota Anterior)
+        </button>
       </div>
 
       {error && (
@@ -729,6 +744,17 @@ export default function PaginaDevolucionesGarantias() {
           </div>
         )}
       </div>
+
+      <ModalGarantiaHistorica
+        abierto={modalHistorica}
+        sucursalDefaultId={usuario?.sucursal?.id ?? null}
+        puedeAprobarExcepcion={puedeAprobarExcepcion}
+        alCerrar={() => setModalHistorica(false)}
+        alCrear={async (msg) => {
+          setExito(msg);
+          await cargarTodo();
+        }}
+      />
     </div>
   );
 }

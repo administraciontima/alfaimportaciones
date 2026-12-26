@@ -8,11 +8,13 @@ import {
   ClipboardList,
   Copy,
   FileText,
+  History,
   Plus,
   Trash2,
   Wrench,
 } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import ModalGarantiaHistorica from "@/componentes/ModalGarantiaHistorica";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
@@ -35,6 +37,11 @@ const ESTADOS_CASO: EstadoCaso[] = [
 export default function PaginaCasosTaller() {
   const { usuario } = usarSesion();
   const esDireccion = usuario?.rol === "DIRECCION";
+  const puedeAprobarExcepcion =
+    usuario?.rol === "DIRECCION" ||
+    usuario?.rol === "ADMINISTRACION" ||
+    usuario?.rol === "DIRECTOR";
+  const [modalHistorica, setModalHistorica] = useState(false);
   const [casos, setCasos] = useState<CasoPostventa[]>([]);
   const [eliminandoId, setEliminandoId] = useState<number | null>(null);
   const [sucursales, setSucursales] = useState<Sucursal[]>([]);
@@ -320,14 +327,24 @@ export default function PaginaCasosTaller() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalCrear(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Nuevo caso GT / ST
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalHistorica(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold shadow-sm cursor-pointer"
+          >
+            <History className="w-4 h-4" />
+            Garantía Histórica (Nota Anterior)
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalCrear(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Nuevo caso GT / ST
+          </button>
+        </div>
       </div>
 
       {/* Filtros */}
@@ -773,6 +790,18 @@ export default function PaginaCasosTaller() {
           </div>
         </div>
       )}
+
+      <ModalGarantiaHistorica
+        abierto={modalHistorica}
+        sucursales={sucursales}
+        sucursalDefaultId={usuario?.sucursal?.id ?? null}
+        puedeAprobarExcepcion={puedeAprobarExcepcion}
+        alCerrar={() => setModalHistorica(false)}
+        alCrear={async (msg) => {
+          setExito(msg);
+          await cargarDatos();
+        }}
+      />
     </div>
   );
 }

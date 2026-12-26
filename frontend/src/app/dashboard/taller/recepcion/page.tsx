@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   DollarSign,
   FileText,
+  History,
   MessageCircle,
   Printer,
   Search,
@@ -20,6 +21,7 @@ import { usarSesion } from "@/contexto/SesionContexto";
 import { descargarPdfApi, solicitarApi } from "@/servicios/api";
 import type { InstrumentoFinanciero } from "@/tipos/finanzas";
 import { MARCA_ALFA } from "@/config/brand";
+import ModalGarantiaHistorica from "@/componentes/ModalGarantiaHistorica";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
 interface TecnicoItem {
@@ -227,6 +229,11 @@ export default function PaginaRecepcionTecnica() {
   const [modalNota, setModalNota] = useState("");
   const [guardandoCobro, setGuardandoCobro] = useState(false);
   const [convirtiendoId, setConvirtiendoId] = useState<number | null>(null);
+  const [modalHistorica, setModalHistorica] = useState(false);
+  const puedeAprobarExcepcion =
+    usuario?.rol === "DIRECCION" ||
+    usuario?.rol === "ADMINISTRACION" ||
+    usuario?.rol === "DIRECTOR";
 
   // Formulario Nueva Recepción
   const [tipoOrden, setTipoOrden] = useState<"GARANTIA" | "SERVICIO_TECNICO">("GARANTIA");
@@ -680,7 +687,17 @@ export default function PaginaRecepcionTecnica() {
             cláusulas legales y seguimiento en Cierre Diario.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {puedeCrear && (
+            <button
+              type="button"
+              onClick={() => setModalHistorica(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold shadow-sm transition cursor-pointer"
+            >
+              <History className="w-4 h-4" />
+              Garantía Histórica (Nota Anterior)
+            </button>
+          )}
           {puedeCrear && (
             <button
               type="button"
@@ -1867,6 +1884,21 @@ export default function PaginaRecepcionTecnica() {
           </form>
         </div>
       )}
+
+      <ModalGarantiaHistorica
+        abierto={modalHistorica}
+        sucursalDefaultId={usuario?.sucursal?.id ?? null}
+        puedeAprobarExcepcion={puedeAprobarExcepcion}
+        alCerrar={() => setModalHistorica(false)}
+        alCrear={async (msg, creada) => {
+          setMensaje(msg);
+          setPestana("bandeja");
+          await cargarDatos();
+          if (creada?.id && creada?.codigo) {
+            await abrirPdf(creada.id, creada.codigo);
+          }
+        }}
+      />
     </div>
   );
 }
