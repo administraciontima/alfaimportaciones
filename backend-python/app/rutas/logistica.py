@@ -1864,13 +1864,19 @@ def listar_inventario_equipos(
         consulta = consulta.filter(Equipo.estado == est_norm)
     texto_busq = (busqueda or q or "").strip()
     if texto_busq:
-        consulta = consulta.filter(
-            or_(
-                Equipo.serial.ilike(f"%{texto_busq.upper()}%"),
-                Equipo.modelo.ilike(f"%{texto_busq}%"),
-                Equipo.configuracion.ilike(f"%{texto_busq}%"),
+        for tok in texto_busq.split():
+            pat = f"%{tok}%"
+            consulta = consulta.filter(
+                or_(
+                    Equipo.serial.ilike(pat),
+                    Equipo.marca.ilike(pat),
+                    Equipo.modelo.ilike(pat),
+                    Equipo.procesador.ilike(pat),
+                    Equipo.configuracion.ilike(pat),
+                    Equipo.categoria.ilike(pat),
+                    Equipo.nota.ilike(pat),
+                )
             )
-        )
 
     equipos = consulta.order_by(Equipo.id.desc()).all()
     return [serializar_equipo(e, incluir_costos) for e in equipos]

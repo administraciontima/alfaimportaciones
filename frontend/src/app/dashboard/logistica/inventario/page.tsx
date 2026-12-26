@@ -445,15 +445,34 @@ export default function PaginaInventario() {
               setError(null);
               try {
                 const token = obtenerToken();
-                const res = await fetch(`${URL_BASE_API_INV}/api/inventario/equipos/excel`, {
-                  headers: token ? { Authorization: `Bearer ${token}` } : {},
-                });
+                const params = new URLSearchParams();
+                if (busqueda.trim()) params.set("busqueda", busqueda.trim());
+                if (filtroSucursal) params.set("sucursal_id", filtroSucursal);
+                if (filtroEstado) params.set("estado", filtroEstado);
+                const qs = params.toString() ? `?${params.toString()}` : "";
+                const res = await fetch(
+                  `${URL_BASE_API_INV}/api/inventario/equipos/excel${qs}`,
+                  {
+                    headers: token ? { Authorization: `Bearer ${token}` } : {},
+                  }
+                );
                 if (!res.ok) throw new Error("No se pudo exportar Excel de inventario.");
                 const blob = await res.blob();
                 const url = window.URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
-                a.download = "Inventario_Equipos_Alfa.xlsx";
+                const sucNom = filtroSucursal
+                  ? (sucursales.find((s) => String(s.id) === filtroSucursal)?.nombre || "Sucursal")
+                      .replace(/[^a-zA-Z0-9]+/g, "_")
+                      .replace(/^_|_$/g, "")
+                  : "";
+                const partes = [
+                  "Inventario_Alfa",
+                  sucNom,
+                  filtroEstado || "",
+                  busqueda.trim() ? "Filtrado" : "",
+                ].filter(Boolean);
+                a.download = `${partes.join("_")}.xlsx`;
                 document.body.appendChild(a);
                 a.click();
                 a.remove();
@@ -464,10 +483,15 @@ export default function PaginaInventario() {
                 setExportandoExcel(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-[#EDF3FA] text-[#003566] text-xs font-bold cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+            title="Descarga el inventario en Excel respetando los filtros activos (sucursal, estado, serial o nombre)"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            {exportandoExcel ? "Exportando..." : "Exportar Excel"}
+            {exportandoExcel
+              ? "Exportando..."
+              : `Exportar Excel (${equipos.length}${
+                  filtroSucursal || filtroEstado || busqueda.trim() ? " filtrados" : ""
+                })`}
           </button>
           {puedeSolicitarAjuste && (
             <button
@@ -544,7 +568,7 @@ export default function PaginaInventario() {
                 type="text"
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Buscar por serial, modelo o configuración..."
+                placeholder="Buscar por serial, nombre, marca, modelo o configuración..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-sm"
               />
             </div>

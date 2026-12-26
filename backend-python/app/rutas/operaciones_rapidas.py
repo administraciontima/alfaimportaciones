@@ -1418,28 +1418,53 @@ class EquipoEditarRapidoEntrada(BaseModel):
 @enrutador.get("/inventario/equipos/excel")
 def exportar_inventario_equipos_excel(
     busqueda: str | None = Query(default=None),
+    serial: str | None = Query(default=None),
+    nombre: str | None = Query(default=None),
     sucursal_id: int | None = Query(default=None),
     estado: str | None = Query(default=None),
+    ids: str | None = Query(default=None),
     usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> Response:
     ver_costos = puede_ver_costos(usuario_actual.rol)
     q = bd.query(Equipo).options(joinedload(Equipo.ubicacion))
+    if ids and ids.strip():
+        id_list = [int(x.strip()) for x in ids.split(",") if x.strip().isdigit()]
+        if id_list:
+            q = q.filter(Equipo.id.in_(id_list))
     if sucursal_id is not None:
         q = q.filter(Equipo.ubicacion_id == sucursal_id)
     if estado and estado.strip():
         q = q.filter(Equipo.estado == estado.strip().upper())
-    if busqueda and busqueda.strip():
-        texto = f"%{busqueda.strip()}%"
-        q = q.filter(
-            or_(
-                Equipo.serial.ilike(texto),
-                Equipo.modelo.ilike(texto),
-                Equipo.configuracion.ilike(texto),
-                Equipo.categoria.ilike(texto),
+    if serial and serial.strip():
+        q = q.filter(Equipo.serial.ilike(f"%{serial.strip()}%"))
+    if nombre and nombre.strip():
+        for tok in nombre.strip().split():
+            t = f"%{tok}%"
+            q = q.filter(
+                or_(
+                    Equipo.marca.ilike(t),
+                    Equipo.modelo.ilike(t),
+                    Equipo.procesador.ilike(t),
+                    Equipo.configuracion.ilike(t),
+                    Equipo.categoria.ilike(t),
+                )
             )
-        )
-    equipos = q.order_by(Equipo.id.desc()).limit(2000).all()
+    if busqueda and busqueda.strip():
+        for tok in busqueda.strip().split():
+            texto = f"%{tok}%"
+            q = q.filter(
+                or_(
+                    Equipo.serial.ilike(texto),
+                    Equipo.marca.ilike(texto),
+                    Equipo.modelo.ilike(texto),
+                    Equipo.procesador.ilike(texto),
+                    Equipo.configuracion.ilike(texto),
+                    Equipo.categoria.ilike(texto),
+                    Equipo.nota.ilike(texto),
+                )
+            )
+    equipos = q.order_by(Equipo.id.desc()).limit(10000).all()
 
     wb = Workbook()
     ws = wb.active
@@ -1447,7 +1472,9 @@ def exportar_inventario_equipos_excel(
     columnas = [
         "ID",
         "Serial",
+        "Marca",
         "Modelo",
+        "Procesador",
         "Configuración",
         "Categoría",
         "Sucursal",
@@ -1463,7 +1490,9 @@ def exportar_inventario_equipos_excel(
         fila: list[Any] = [
             eq.id,
             eq.serial,
+            eq.marca or "",
             eq.modelo,
+            eq.procesador or "",
             eq.configuracion,
             eq.categoria,
             eq.ubicacion.nombre if eq.ubicacion else "",
@@ -1486,10 +1515,19 @@ def exportar_inventario_equipos_excel(
     buf = BytesIO()
     wb.save(buf)
     hoy_str = obtener_fecha_hoy().isoformat()
+    partes_nombre = ["Inventario_Equipos_Alfa"]
+    if sucursal_id is not None and equipos and equipos[0].ubicacion:
+        suc_slug = "".join(c if c.isalnum() else "_" for c in equipos[0].ubicacion.nombre).strip("_")
+        if suc_slug:
+            partes_nombre.append(suc_slug[:24])
+    if estado and estado.strip():
+        partes_nombre.append(estado.strip().upper())
+    partes_nombre.append(hoy_str)
+    nombre_archivo = "_".join(partes_nombre) + ".xlsx"
     return Response(
         content=buf.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="Inventario_Equipos_Alfa_{hoy_str}.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{nombre_archivo}"'},
     )
 
 
