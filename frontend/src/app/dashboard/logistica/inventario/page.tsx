@@ -1114,8 +1114,9 @@ export default function PaginaInventario() {
         <PanelComponentesDanados
           sucursales={sucursales}
           verCostos={verCostos}
-          puedeGestionarEstado={puedeEditarInventario}
+          puedeGestionarEstado={puedeCambiarEstado}
           puedeEliminar={esDireccion}
+          sucursalPorDefectoId={usuario?.sucursal?.id ?? null}
           origenPorDefecto="STOCK_DANADO"
           onCambioStock={() => void cargarTodo()}
         />

@@ -462,3 +462,312 @@ def eliminar_componente_danado(
     bd.commit()
     return {"ok": True, "codigo": codigo}
 
+
+
+class ComponenteDanadoTrasladoEntrada(BaseModel):
+    sucursal_destino_id: int | None = None
+    motivo: str = Field(default="", max_length=300)
+
+
+class ComponenteDanadoReemplazoTiendaEntrada(BaseModel):
+    sucursal_id: int | None = None
+    articulo_id: int
+    cantidad: int = Field(default=1, ge=1, le=50)
+    motivo_falla: str = Field(min_length=3, max_length=500)
+    serial_equipo: str = Field(default="", max_length=100)
+    origen: str = Field(default=OrigenComponenteDanado.STOCK_DANADO.value)
+
+
+ROLES_OPERACION_TIENDA_DANADOS: tuple[str, ...] = (
+    RolUsuario.DIRECCION.value,
+    RolUsuario.ADMINISTRACION.value,
+    RolUsuario.DIRECTOR.value,
+    RolUsuario.LOGISTICA.value,
+    RolUsuario.ENCARGADO_ALMACEN.value,
+    RolUsuario.ENCARGADO_TIENDA.value,
+    RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.ASESORA.value,
+    RolUsuario.TECNICO.value,
+)
+
+
+@enrutador.post("/reemplazar-en-tienda", status_code=status.HTTP_201_CREATED)
+def reemplazar_componente_en_tienda(
+    datos: ComponenteDanadoReemplazoTiendaEntrada,
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Reemplaza un componente dañado en tienda (ALFA / INFOT / Guaparo):
+    1) Descuenta el componente sano del stock de esa sucursal (Kardex + Stock Ponderado).
+    2) Registra el componente dañado en Cuarentena/Dañados de la tienda (listo para trasladar a Guaparo).
+    3) Registra asiento contable balanceado (1.1.05.02 vs 1.1.05.01) manteniendo Balance $0.00.
+    """
+    from app.modelos_contabilidad import AsientoContable, AsientoDetalle, PlanCuenta
+    from app.modelos_logistica import StockComponentePonderado
+
+    if usuario_actual.rol not in ROLES_OPERACION_TIENDA_DANADOS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso para realizar cambios de componentes dañados.",
+        )
+
+    sucursal_id = datos.sucursal_id or usuario_actual.sucursal_id
+    if sucursal_id is None:
+        suc = bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+        if suc is None:
+            raise HTTPException(status_code=400, detail="No hay sucursales registradas.")
+        sucursal_id = suc.id
+    sucursal = bd.query(Sucursal).filter(Sucursal.id == sucursal_id).first()
+    if sucursal is None:
+        raise HTTPException(status_code=404, detail="La sucursal indicada no existe.")
+
+    articulo = bd.query(CatalogoArticulo).filter(CatalogoArticulo.id == datos.articulo_id).first()
+    if articulo is None:
+        raise HTTPException(status_code=404, detail="El componente/artículo seleccionado no existe.")
+
+    stock_disp = calcular_stock_componente(bd, articulo.id, sucursal_id)
+    if stock_disp < datos.cantidad:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Stock insuficiente de '{articulo.sku}' en {sucursal.nombre} "
+                f"(disponible: {stock_disp}, requerido: {datos.cantidad})."
+            ),
+        )
+
+    equipo_id: int | None = None
+    serial_norm = (datos.serial_equipo or "").strip().upper()
+    if serial_norm:
+        eq = bd.query(Equipo).filter(Equipo.serial == serial_norm).first()
+        if eq is not None:
+            equipo_id = eq.id
+
+    fecha_hoy = obtener_fecha_hoy()
+    st_pond = (
+        bd.query(StockComponentePonderado)
+        .filter(
+            StockComponentePonderado.articulo_id == articulo.id,
+            StockComponentePonderado.sucursal_id == sucursal_id,
+            StockComponentePonderado.sub_almacen == "COMPONENTES",
+        )
+        .first()
+    )
+    if st_pond and Decimal(str(st_pond.costo_promedio_usd or 0)) > 0:
+        costo_unit = Decimal(str(st_pond.costo_promedio_usd)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        _, _, costo_ref = obtener_precio_y_costo_articulo(bd, articulo.id, fecha_hoy)
+        costo_unit = Decimal(str(costo_ref or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    registro = registrar_componente_danado_interno(
+        bd,
+        usuario_id=usuario_actual.id,
+        sucursal_id=sucursal_id,
+        descripcion=articulo.descripcion,
+        cantidad=datos.cantidad,
+        origen=datos.origen if datos.origen in ORIGENES_VALIDOS else OrigenComponenteDanado.STOCK_DANADO.value,
+        estado=EstadoComponenteDanado.PENDIENTE_REVISION.value,
+        motivo_falla=datos.motivo_falla,
+        articulo_id=articulo.id,
+        sku=articulo.sku or "",
+        equipo_id=equipo_id,
+        serial_equipo=serial_norm,
+        documento_ref=f"CAMBIO-TIENDA-{sucursal.id}",
+        descontado_stock=True,
+        costo_unitario_usd=costo_unit,
+    )
+
+    # 1) Descontar componente sano del Kardex de la tienda
+    bd.add(
+        MovimientoInventario(
+            tipo=TipoMovimientoInventario.AJUSTE_NEGATIVO.value,
+            articulo_id=articulo.id,
+            equipo_id=equipo_id,
+            sucursal_id=sucursal_id,
+            cantidad=-int(datos.cantidad),
+            costo_unitario_usd=costo_unit,
+            documento_ref=registro.codigo,
+            motivo=(
+                f"Cambio de componente dañado en {sucursal.nombre} ({registro.codigo})"
+                + (f" · Serial {serial_norm}" if serial_norm else "")
+            ),
+            usuario_id=usuario_actual.id,
+        )
+    )
+
+    # 2) Sincronizar StockComponentePonderado de la tienda
+    if st_pond is not None:
+        nueva_cant = max(0, int(st_pond.cantidad or 0) - int(datos.cantidad))
+        st_pond.cantidad = nueva_cant
+        st_pond.valor_total_usd = (
+            Decimal(nueva_cant) * Decimal(str(st_pond.costo_promedio_usd or costo_unit))
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # 3) Asiento contable balanceado (1.1.05.02 Dañados vs 1.1.05.01 Componentes)
+    costo_total = (costo_unit * Decimal(int(datos.cantidad))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if costo_total > Decimal("0.00"):
+        cta_debe = (
+            bd.query(PlanCuenta)
+            .filter(PlanCuenta.codigo.in_(["1.1.05.02", "5.1.02", "5.1.01"]))
+            .order_by(PlanCuenta.codigo.asc())
+            .first()
+        )
+        cta_haber = (
+            bd.query(PlanCuenta)
+            .filter(PlanCuenta.codigo.in_(["1.1.05.01", "1.1.05"]))
+            .order_by(PlanCuenta.codigo.desc())
+            .first()
+        )
+        if cta_debe is not None and cta_haber is not None:
+            asiento = AsientoContable(
+                fecha=fecha_hoy,
+                descripcion=(
+                    f"Cambio componente dañado en {sucursal.nombre}: {articulo.sku} x{datos.cantidad} ({registro.codigo})"
+                )[:255],
+                origen_tipo="COMPONENTE_DANADO",
+                origen_id=str(registro.id),
+                estado="CONTABILIZADO",
+                creado_por=usuario_actual.nombre,
+            )
+            bd.add(asiento)
+            bd.flush()
+            bd.add(
+                AsientoDetalle(
+                    asiento_id=asiento.id,
+                    cuenta_contable_id=cta_debe.id,
+                    debe_usd=costo_total,
+                    haber_usd=Decimal("0.00"),
+                    moneda_origen="USD",
+                    monto_origen=costo_total,
+                    nota=f"Ingreso componente dañado {articulo.sku} ({registro.codigo})",
+                )
+            )
+            bd.add(
+                AsientoDetalle(
+                    asiento_id=asiento.id,
+                    cuenta_contable_id=cta_haber.id,
+                    debe_usd=Decimal("0.00"),
+                    haber_usd=costo_total,
+                    moneda_origen="USD",
+                    monto_origen=costo_total,
+                    nota=f"Salida componente sano {articulo.sku} en {sucursal.nombre}",
+                )
+            )
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="INVENTARIO",
+        accion="COMPONENTE_DANADO_REEMPLAZO_TIENDA",
+        entidad_id=registro.id,
+        detalle_nuevo={
+            "codigo": registro.codigo,
+            "sku": articulo.sku,
+            "cantidad": datos.cantidad,
+            "sucursal": sucursal.nombre,
+            "serial_equipo": serial_norm,
+        },
+    )
+    bd.commit()
+    registro_ref = (
+        bd.query(ComponenteDanado)
+        .options(
+            joinedload(ComponenteDanado.sucursal),
+            joinedload(ComponenteDanado.registrado_por),
+            joinedload(ComponenteDanado.actualizado_por),
+        )
+        .filter(ComponenteDanado.id == registro.id)
+        .first()
+    )
+    incluir_costos = puede_ver_costos(usuario_actual.rol)
+    return sanear_respuesta_costos(_serializar_danado(registro_ref or registro, incluir_costos), usuario_actual.rol)
+
+
+@enrutador.post("/{danado_id}/trasladar")
+def trasladar_componente_danado(
+    danado_id: int,
+    datos: ComponenteDanadoTrasladoEntrada,
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """Traslada un componente dañado desde su sede actual (ej. ALFA o INFOT) hacia Almacén Guaparo Norte u otra sede."""
+    if usuario_actual.rol not in ROLES_OPERACION_TIENDA_DANADOS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso para trasladar componentes dañados.",
+        )
+
+    registro = (
+        bd.query(ComponenteDanado)
+        .options(
+            joinedload(ComponenteDanado.sucursal),
+            joinedload(ComponenteDanado.registrado_por),
+            joinedload(ComponenteDanado.actualizado_por),
+        )
+        .filter(ComponenteDanado.id == danado_id)
+        .first()
+    )
+    if registro is None:
+        raise HTTPException(status_code=404, detail="Registro de componente dañado no encontrado.")
+
+    destino: Sucursal | None = None
+    if datos.sucursal_destino_id is not None:
+        destino = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_destino_id).first()
+    else:
+        destino = (
+            bd.query(Sucursal)
+            .filter(
+                or_(
+                    Sucursal.nombre.ilike("%Guaparo%"),
+                    Sucursal.nombre.ilike("%Almac%"),
+                    Sucursal.nombre.ilike("%Dep%"),
+                )
+            )
+            .order_by(Sucursal.id.asc())
+            .first()
+        )
+    if destino is None:
+        raise HTTPException(status_code=404, detail="Almacén de destino no encontrado.")
+    if destino.id == registro.sucursal_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El componente '{registro.codigo}' ya se encuentra en '{destino.nombre}'.",
+        )
+
+    origen_id_prev = registro.sucursal_id
+    origen_nombre = registro.sucursal.nombre if registro.sucursal else f"Sucursal #{registro.sucursal_id}"
+    hoy_str = obtener_fecha_hoy().isoformat()
+    traza = (
+        f"[{hoy_str}] Trasladado: {origen_nombre} → {destino.nombre}"
+        + (f" ({datos.motivo.strip()})" if datos.motivo.strip() else "")
+    )
+    registro.sucursal_id = destino.id
+    registro.observacion_resolucion = (
+        f"{registro.observacion_resolucion} | {traza}".strip(" |")
+        if registro.observacion_resolucion
+        else traza
+    )
+    registro.actualizado_por_id = usuario_actual.id
+
+    registrar_auditoria(
+        bd,
+        usuario=usuario_actual,
+        modulo="INVENTARIO",
+        accion="COMPONENTE_DANADO_TRASLADO",
+        entidad_id=registro.id,
+        detalle_anterior={"sucursal_id": origen_id_prev, "sucursal_origen": origen_nombre},
+        detalle_nuevo={"codigo": registro.codigo, "sucursal_destino_id": destino.id, "sucursal_destino": destino.nombre},
+    )
+    bd.commit()
+    registro_ref = (
+        bd.query(ComponenteDanado)
+        .options(
+            joinedload(ComponenteDanado.sucursal),
+            joinedload(ComponenteDanado.registrado_por),
+            joinedload(ComponenteDanado.actualizado_por),
+        )
+        .filter(ComponenteDanado.id == registro.id)
+        .first()
+    )
+    incluir_costos = puede_ver_costos(usuario_actual.rol)
+    return sanear_respuesta_costos(_serializar_danado(registro_ref or registro, incluir_costos), usuario_actual.rol)

@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   CheckCircle2,
   PackageX,
   Plus,
   RefreshCw,
   Search,
   Trash2,
+  Truck,
   Wrench,
   X,
 } from "lucide-react";
@@ -171,6 +173,20 @@ export default function PanelComponentesDanados({
   const [editObs, setEditObs] = useState("");
   const [guardandoEdit, setGuardandoEdit] = useState(false);
 
+  // Traslado a Almacén Guaparo Norte
+  const [trasladandoId, setTrasladandoId] = useState<number | null>(null);
+
+  // Modal Cambio de Componente Dañado en Tienda
+  const [modalCambioTienda, setModalCambioTienda] = useState(false);
+  const [guardandoCambio, setGuardandoCambio] = useState(false);
+  const [cambioSucursalId, setCambioSucursalId] = useState(
+    sucursalPorDefectoId ? String(sucursalPorDefectoId) : ""
+  );
+  const [cambioArticuloId, setCambioArticuloId] = useState("");
+  const [cambioCantidad, setCambioCantidad] = useState("1");
+  const [cambioSerial, setCambioSerial] = useState("");
+  const [cambioMotivo, setCambioMotivo] = useState("");
+
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     setError("");
@@ -317,6 +333,94 @@ export default function PanelComponentesDanados({
     }
   };
 
+  const handleTrasladarGuaparo = async (item: ComponenteDanadoItem) => {
+    const motivo = window.prompt(
+      `Trasladar ${item.codigo} (${item.descripcion}) desde ${item.sucursal_nombre} hacia Almacén Guaparo Norte.\n\nMotivo / nota del envío (opcional):`,
+      "Envío de pieza dañada desde tienda a Almacén Guaparo Norte"
+    );
+    if (motivo === null) return;
+    setTrasladandoId(item.id);
+    setError("");
+    setExito("");
+    try {
+      const resp = await solicitarApi<ComponenteDanadoItem>(
+        `/api/inventario/componentes-danados/${item.id}/trasladar`,
+        {
+          method: "POST",
+          body: JSON.stringify({ motivo: motivo.trim() }),
+        }
+      );
+      setExito(`Componente ${resp.codigo} trasladado a ${resp.sucursal_nombre}.`);
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "No se pudo trasladar el componente dañado."
+      );
+    } finally {
+      setTrasladandoId(null);
+    }
+  };
+
+  const abrirModalCambioTienda = () => {
+    setError("");
+    setExito("");
+    if (!cambioSucursalId) {
+      const def =
+        sucursalPorDefectoId ||
+        sucursales.find((s) => s.nombre.toLowerCase().includes("alfa"))?.id ||
+        sucursales[0]?.id;
+      if (def) setCambioSucursalId(String(def));
+    }
+    setCambioArticuloId("");
+    setCambioCantidad("1");
+    setCambioSerial("");
+    setCambioMotivo("");
+    setModalCambioTienda(true);
+  };
+
+  const handleCambioTienda = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cambioArticuloId) {
+      setError("Selecciona el componente/accesorio que se va a reemplazar.");
+      return;
+    }
+    if (cambioMotivo.trim().length < 3) {
+      setError("Indica el motivo de la falla (mínimo 3 caracteres).");
+      return;
+    }
+    setGuardandoCambio(true);
+    setError("");
+    setExito("");
+    try {
+      const resp = await solicitarApi<ComponenteDanadoItem>(
+        "/api/inventario/componentes-danados/reemplazar-en-tienda",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            sucursal_id: cambioSucursalId ? Number(cambioSucursalId) : null,
+            articulo_id: Number(cambioArticuloId),
+            cantidad: Number(cambioCantidad || 1),
+            serial_equipo: cambioSerial.trim().toUpperCase(),
+            motivo_falla: cambioMotivo.trim(),
+            origen: "STOCK_DANADO",
+          }),
+        }
+      );
+      setModalCambioTienda(false);
+      setExito(
+        `Cambio registrado (${resp.codigo}): se descontó el repuesto sano de ${resp.sucursal_nombre} y la pieza dañada quedó en Cuarentena lista para trasladar a Guaparo.`
+      );
+      await cargarDatos();
+      if (onCambioStock) onCambioStock();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "No se pudo registrar el cambio de componente."
+      );
+    } finally {
+      setGuardandoCambio(false);
+    }
+  };
+
   const handleEliminar = async (item: ComponenteDanadoItem) => {
     const msg = item.descontado_stock
       ? `¿Eliminar ${item.codigo} (${item.descripcion})? También se revertirá el descuento de stock (+${item.cantidad}).`
@@ -356,19 +460,28 @@ export default function PanelComponentesDanados({
             <strong>Taller / Preparación</strong> o <strong>Stock dañado</strong> sin mezclarlas con el inventario vendible.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void cargarDatos()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${cargando ? "animate-spin" : ""}`} />
             Actualizar
           </button>
           <button
             type="button"
+            onClick={abrirModalCambioTienda}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 cursor-pointer"
+            title="Descuenta el componente sano del stock de la tienda y registra la pieza dañada en Cuarentena"
+          >
+            <ArrowRightLeft className="h-4 w-4" />
+            Cambiar Componente Dañado (Tienda)
+          </button>
+          <button
+            type="button"
             onClick={abrirModalCrear}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#003566] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#001D3D]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#003566] px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#001D3D] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             Registrar Pieza Dañada
@@ -604,6 +717,18 @@ export default function PanelComponentesDanados({
                       {(puedeGestionarEstado || puedeEliminar) && (
                         <td className="px-3 py-2.5 text-right align-top whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            {!item.sucursal_nombre.toLowerCase().includes("guaparo") && (
+                              <button
+                                type="button"
+                                disabled={trasladandoId === item.id}
+                                onClick={() => void handleTrasladarGuaparo(item)}
+                                title="Trasladar componente dañado a Almacén Guaparo Norte"
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-600 hover:text-white disabled:opacity-50 cursor-pointer"
+                              >
+                                <Truck className="h-3 w-3" />
+                                {trasladandoId === item.id ? "..." : "A Guaparo"}
+                              </button>
+                            )}
                             {puedeGestionarEstado && (
                               <button
                                 type="button"
@@ -877,6 +1002,129 @@ export default function PanelComponentesDanados({
                   className="rounded-xl bg-[#003566] px-4 py-2 font-semibold text-white hover:bg-[#001D3D] disabled:opacity-60"
                 >
                   {guardandoEdit ? "Guardando..." : "Guardar Destino"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Modal: Cambio de Componente Dañado en Tienda */}
+      {modalCambioTienda && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-neutral-100 pb-3">
+              <h3 className="flex items-center gap-2 text-base font-bold text-[#001D3D]">
+                <ArrowRightLeft className="h-5 w-5 text-amber-600" />
+                Cambiar Componente Dañado en Tienda
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalCambioTienda(false)}
+                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+              Descuenta automáticamente el <strong>componente sano</strong> del stock de la sucursal seleccionada, registra la{" "}
+              <strong>pieza dañada en Cuarentena</strong> (lista para trasladar a Guaparo) y genera el asiento contable cuadrado en $0.00.
+            </p>
+            <form onSubmit={(e) => void handleCambioTienda(e)} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-semibold text-neutral-700">
+                    Sucursal / Tienda *
+                  </label>
+                  <select
+                    required
+                    value={cambioSucursalId}
+                    onChange={(e) => setCambioSucursalId(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-200 bg-[#F6F6F6] px-3 py-2 text-[#001D3D] outline-none focus:border-[#003566] focus:bg-white"
+                  >
+                    <option value="">Seleccionar sucursal...</option>
+                    {sucursales.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-neutral-700">
+                    Cantidad *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={cambioCantidad}
+                    onChange={(e) => setCambioCantidad(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-200 bg-[#F6F6F6] px-3 py-2 text-[#001D3D] outline-none focus:border-[#003566] focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-neutral-700">
+                  Componente / Accesorio a reemplazar *
+                </label>
+                <select
+                  required
+                  value={cambioArticuloId}
+                  onChange={(e) => setCambioArticuloId(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-200 bg-[#F6F6F6] px-3 py-2 text-[#001D3D] outline-none focus:border-[#003566] focus:bg-white"
+                >
+                  <option value="">Seleccionar SKU del catálogo...</option>
+                  {articulos.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.sku} — {a.descripcion}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-neutral-700">
+                  Serial del equipo (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={cambioSerial}
+                  onChange={(e) => setCambioSerial(e.target.value.toUpperCase())}
+                  placeholder="Ej: LR09FMH5 (si se cambió en una laptop de tienda)"
+                  className="w-full rounded-xl border border-neutral-200 bg-[#F6F6F6] px-3 py-2 font-mono uppercase text-[#001D3D] outline-none focus:border-[#003566] focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-neutral-700">
+                  Motivo de la falla *
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  value={cambioMotivo}
+                  onChange={(e) => setCambioMotivo(e.target.value)}
+                  placeholder="Ej: Cargador no da voltaje al probar en tienda / RAM con pantalla azul..."
+                  className="w-full rounded-xl border border-neutral-200 bg-[#F6F6F6] px-3 py-2 text-[#001D3D] outline-none focus:border-[#003566] focus:bg-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalCambioTienda(false)}
+                  className="rounded-xl border border-neutral-200 px-4 py-2 font-semibold text-neutral-600 hover:bg-neutral-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoCambio}
+                  className="rounded-xl bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {guardandoCambio ? "Procesando..." : "Confirmar Cambio en Tienda"}
                 </button>
               </div>
             </form>
