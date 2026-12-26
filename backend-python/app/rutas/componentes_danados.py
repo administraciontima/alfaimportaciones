@@ -33,6 +33,12 @@ ROLES_GESTION_DANADOS: tuple[str, ...] = (
     RolUsuario.DIRECCION.value,
     RolUsuario.ADMINISTRACION.value,
     RolUsuario.LOGISTICA.value,
+    RolUsuario.DIRECTOR.value,
+    RolUsuario.ENCARGADO_ALMACEN.value,
+    RolUsuario.ENCARGADO_TIENDA.value,
+    RolUsuario.LIDER.value,
+    RolUsuario.LIDER_VENTAS.value,
+    RolUsuario.TECNICO.value,
 )
 
 ORIGENES_VALIDOS = {e.value for e in OrigenComponenteDanado}

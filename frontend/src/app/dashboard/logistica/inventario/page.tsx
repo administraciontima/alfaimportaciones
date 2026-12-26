@@ -494,6 +494,19 @@ export default function PaginaInventario() {
                   filtroSucursal || filtroEstado || busqueda.trim() ? " filtrados" : ""
                 })`}
           </button>
+          <button
+            type="button"
+            onClick={() => setPestana("danados")}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+              pestana === "danados"
+                ? "border-red-600 bg-red-600 text-white shadow-sm"
+                : "border-red-200 bg-red-50 hover:bg-red-100 text-red-700"
+            }`}
+            title="Abrir Almacén de Componentes Dañados / Cuarentena"
+          >
+            <AlertCircle className="w-4 h-4" />
+            Componentes Dañados
+          </button>
           {puedeSolicitarAjuste && (
             <button
               type="button"
@@ -1160,9 +1173,19 @@ export default function PaginaInventario() {
                   ? ` en ${sucursales.find((s) => String(s.id) === filtroSucursalComp)?.nombre ?? "sucursal seleccionada"}`
                   : " en todas las sucursales"}
               </span>
-              <button
-                type="button"
-                disabled={exportandoCompExcel}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPestana("danados")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                  title="Ir a Componentes Dañados / Cuarentena"
+                >
+                  <AlertCircle className="w-4 h-4" />
+                  Ver / Registrar Dañados
+                </button>
+                <button
+                  type="button"
+                  disabled={exportandoCompExcel}
                 onClick={async () => {
                   setExportandoCompExcel(true);
                   setError(null);
@@ -1227,6 +1250,7 @@ export default function PaginaInventario() {
                         : ""
                     })`}
               </button>
+              </div>
             </div>
           </div>
 
