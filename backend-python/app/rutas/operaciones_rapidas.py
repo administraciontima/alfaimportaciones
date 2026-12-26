@@ -1531,6 +1531,152 @@ def exportar_inventario_equipos_excel(
     )
 
 
+@enrutador.get("/inventario/componentes/excel")
+def exportar_inventario_componentes_excel(
+    busqueda: str | None = Query(default=None),
+    sucursal_id: int | None = Query(default=None),
+    tipo: str | None = Query(default=None),
+    solo_con_stock: bool = Query(default=False),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    from app.modelos_logistica import StockComponentePonderado
+
+    ver_costos = puede_ver_costos(usuario_actual.rol)
+    consulta_saldos = (
+        bd.query(
+            MovimientoInventario.articulo_id,
+            MovimientoInventario.sucursal_id,
+            func.coalesce(func.sum(MovimientoInventario.cantidad), 0).label("stock"),
+        )
+        .filter(
+            MovimientoInventario.equipo_id.is_(None),
+            MovimientoInventario.articulo_id.isnot(None),
+        )
+        .group_by(MovimientoInventario.articulo_id, MovimientoInventario.sucursal_id)
+    )
+    if sucursal_id is not None:
+        consulta_saldos = consulta_saldos.filter(MovimientoInventario.sucursal_id == sucursal_id)
+
+    articulos_map = {
+        a.id: a
+        for a in bd.query(CatalogoArticulo)
+        .options(joinedload(CatalogoArticulo.precios))
+        .all()
+    }
+    sucursales_map = {s.id: s for s in bd.query(Sucursal).all()}
+    pond_map = {
+        (st.articulo_id, st.sucursal_id): st
+        for st in bd.query(StockComponentePonderado)
+        .filter(StockComponentePonderado.sub_almacen == "COMPONENTES")
+        .all()
+    }
+
+    tipo_filtro = (tipo or "").strip().upper()
+    tokens_q = [t.lower() for t in (busqueda or "").strip().split() if t.strip()]
+
+    filas_datos: list[dict[str, Any]] = []
+    for art_id, suc_id, stock in consulta_saldos.all():
+        stock_int = int(stock or 0)
+        if solo_con_stock and stock_int <= 0:
+            continue
+        art = articulos_map.get(art_id)
+        suc = sucursales_map.get(suc_id)
+        if tipo_filtro and (not art or (art.tipo or "").upper() != tipo_filtro):
+            continue
+        if tokens_q:
+            texto = (
+                f"{art.sku if art else ''} {art.descripcion if art else ''} "
+                f"{art.categoria if art else ''} {art.tipo if art else ''} "
+                f"{suc.nombre if suc else ''}"
+            ).lower()
+            if not all(tk in texto for tk in tokens_q):
+                continue
+
+        precio_vig = art.precios[0] if art and art.precios else None
+        st_pond = pond_map.get((art_id, suc_id))
+        costo_unit = 0.0
+        if st_pond and float(st_pond.costo_promedio_usd or 0) > 0:
+            costo_unit = round(float(st_pond.costo_promedio_usd), 2)
+        elif precio_vig and precio_vig.costo_referencia_usd is not None:
+            costo_unit = round(float(precio_vig.costo_referencia_usd), 2)
+
+        filas_datos.append(
+            {
+                "sku": art.sku if art else "",
+                "descripcion": art.descripcion if art else "",
+                "tipo": art.tipo if art else "COMPONENTE",
+                "categoria": art.categoria if art else "General",
+                "sucursal": suc.nombre if suc else "",
+                "stock": stock_int,
+                "precio_promo": round(float(precio_vig.precio_promo_usd or 0), 2) if precio_vig else 0.0,
+                "costo_unit": costo_unit,
+                "valor_total": round(costo_unit * stock_int, 2),
+            }
+        )
+
+    filas_datos.sort(key=lambda r: (r["sucursal"], r["tipo"], r["descripcion"]))
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Inventario Componentes"
+    columnas = [
+        "SKU",
+        "Descripción",
+        "Tipo",
+        "Categoría",
+        "Sucursal",
+        "Stock Actual",
+        "Precio Promo (USD)",
+    ]
+    if ver_costos:
+        columnas.extend(["Costo Unit. (USD)", "Valor Total (USD)"])
+    _estilo_encabezado_xlsx(ws, columnas)
+
+    total_uds = 0
+    total_val = 0.0
+    for r in filas_datos:
+        total_uds += r["stock"]
+        total_val += r["valor_total"]
+        fila: list[Any] = [
+            r["sku"],
+            r["descripcion"],
+            r["tipo"],
+            r["categoria"],
+            r["sucursal"],
+            r["stock"],
+            r["precio_promo"],
+        ]
+        if ver_costos:
+            fila.extend([r["costo_unit"], r["valor_total"]])
+        ws.append(fila)
+
+    # Fila de totales
+    fila_tot: list[Any] = ["TOTAL", f"{len(filas_datos)} SKUs", "", "", "", total_uds, ""]
+    if ver_costos:
+        fila_tot.extend(["", round(total_val, 2)])
+    ws.append(fila_tot)
+
+    _autoajustar_xlsx(ws)
+    buf = BytesIO()
+    wb.save(buf)
+    hoy_str = obtener_fecha_hoy().isoformat()
+    partes_nombre = ["Inventario_Componentes_Alfa"]
+    if sucursal_id is not None and sucursal_id in sucursales_map:
+        suc_slug = "".join(c if c.isalnum() else "_" for c in sucursales_map[sucursal_id].nombre).strip("_")
+        if suc_slug:
+            partes_nombre.append(suc_slug[:24])
+    if tipo_filtro:
+        partes_nombre.append(tipo_filtro)
+    partes_nombre.append(hoy_str)
+    nombre_archivo = "_".join(partes_nombre) + ".xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nombre_archivo}"'},
+    )
+
+
 @enrutador.patch("/inventario/equipos/{equipo_id}")
 def editar_equipo_rapido(
     equipo_id: int,

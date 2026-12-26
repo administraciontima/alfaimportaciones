@@ -111,6 +111,7 @@ export default function PaginaInventario() {
   const [estadoLote, setEstadoLote] = useState("DISPONIBLE");
   const [cambiandoEstado, setCambiandoEstado] = useState(false);
   const [exportandoExcel, setExportandoExcel] = useState(false);
+  const [exportandoCompExcel, setExportandoCompExcel] = useState(false);
   const [equipoEditar, setEquipoEditar] = useState<EquipoInventario | null>(null);
   const [equipoPrecioEditar, setEquipoPrecioEditar] = useState<EquipoInventario | null>(null);
   const [equipoFichaTabulador, setEquipoFichaTabulador] = useState<EquipoInventario | null>(null);
@@ -1151,6 +1152,82 @@ export default function PaginaInventario() {
               />
               Solo con stock &gt; 0
             </label>
+            <div className="md:col-span-5 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <span className="text-xs text-slate-500">
+                Mostrando <b className="text-slate-700">{saldosComponentesFiltrados.length}</b>{" "}
+                SKUs ({saldosComponentesFiltrados.reduce((acc, s) => acc + Math.max(0, s.stock_actual), 0)} uds.)
+                {filtroSucursalComp
+                  ? ` en ${sucursales.find((s) => String(s.id) === filtroSucursalComp)?.nombre ?? "sucursal seleccionada"}`
+                  : " en todas las sucursales"}
+              </span>
+              <button
+                type="button"
+                disabled={exportandoCompExcel}
+                onClick={async () => {
+                  setExportandoCompExcel(true);
+                  setError(null);
+                  try {
+                    const token = obtenerToken();
+                    const params = new URLSearchParams();
+                    if (busquedaComp.trim()) params.set("busqueda", busquedaComp.trim());
+                    if (filtroSucursalComp) params.set("sucursal_id", filtroSucursalComp);
+                    if (filtroTipoComp) params.set("tipo", filtroTipoComp);
+                    if (soloConStockComp) params.set("solo_con_stock", "true");
+                    const qs = params.toString() ? `?${params.toString()}` : "";
+                    const res = await fetch(
+                      `${URL_BASE_API_INV}/api/inventario/componentes/excel${qs}`,
+                      {
+                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                      }
+                    );
+                    if (!res.ok)
+                      throw new Error("No se pudo exportar Excel de componentes.");
+                    const blob = await res.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    const sucNom = filtroSucursalComp
+                      ? (
+                          sucursales.find((s) => String(s.id) === filtroSucursalComp)
+                            ?.nombre || "Sucursal"
+                        )
+                          .replace(/[^a-zA-Z0-9]+/g, "_")
+                          .replace(/^_|_$/g, "")
+                      : "";
+                    const partes = [
+                      "Inventario_Componentes_Alfa",
+                      sucNom,
+                      filtroTipoComp || "",
+                      busquedaComp.trim() ? "Filtrado" : "",
+                    ].filter(Boolean);
+                    a.download = `${partes.join("_")}.xlsx`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    window.URL.revokeObjectURL(url);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Error exportando componentes."
+                    );
+                  } finally {
+                    setExportandoCompExcel(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+                title="Descarga los componentes y accesorios en Excel respetando los filtros activos"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                {exportandoCompExcel
+                  ? "Exportando..."
+                  : `Exportar Excel Componentes (${saldosComponentesFiltrados.length}${
+                      filtroSucursalComp || filtroTipoComp || busquedaComp.trim()
+                        ? " filtrados"
+                        : ""
+                    })`}
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
