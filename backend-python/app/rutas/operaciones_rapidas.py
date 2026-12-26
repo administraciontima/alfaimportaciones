@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
@@ -51,7 +51,14 @@ from app.modelos_finanzas import (
     TipoMovimientoPago,
     Venta,
 )
-from app.modelos_logistica import Equipo, EstadoEquipo, Tercero, TipoTercero
+from app.modelos_logistica import (
+    Equipo,
+    EstadoEquipo,
+    MovimientoInventario,
+    StockComponentePonderado,
+    Tercero,
+    TipoTercero,
+)
 from app.rutas.administracion import registrar_auditoria
 from app.servicios.contabilidad import crear_asiento_contable
 from app.rutas.catalogo import (
