@@ -58,7 +58,7 @@ const ESTADOS_EQUIPO: EstadoEquipo[] = [
   "POR_PREPARAR",
   "EN_PREPARACION",
   "LISTO",
-  "DEFECTUOSO",
+  "POR_INCIDENCIA",
   "RESERVADO",
   "EN_GARANTIA",
   "HOSPITAL",
@@ -71,7 +71,7 @@ const OPCIONES_CAMBIO_ESTADO: { valor: string; etiqueta: string }[] = [
   { valor: "POR_PREPARAR", etiqueta: "Por Preparar" },
   { valor: "EN_PREPARACION", etiqueta: "En Preparación" },
   { valor: "DISPONIBLE", etiqueta: "Disponible (POS)" },
-  { valor: "DEFECTUOSO", etiqueta: "Defectuoso" },
+  { valor: "POR_INCIDENCIA", etiqueta: "Por Incidencia" },
   { valor: "RESERVADO", etiqueta: "Reservado" },
   { valor: "EN_GARANTIA", etiqueta: "En Garantía" },
 ];

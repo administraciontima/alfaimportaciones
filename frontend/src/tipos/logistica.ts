@@ -16,6 +16,7 @@ export type EstadoEquipo =
   | "POR_PREPARAR"
   | "EN_PREPARACION"
   | "LISTO"
+  | "POR_INCIDENCIA"
   | "DEFECTUOSO"
   | "RESERVADO"
   | "EN_GARANTIA"

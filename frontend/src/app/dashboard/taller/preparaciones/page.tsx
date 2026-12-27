@@ -48,8 +48,7 @@ const OPCIONES_ESTADO: { valor: string; etiqueta: string; color: string }[] = [
   { valor: "POR_PREPARAR", etiqueta: "Por Preparar", color: "bg-orange-100 text-orange-800" },
   { valor: "EN_PREPARACION", etiqueta: "En Preparación", color: "bg-sky-100 text-sky-800" },
   { valor: "DISPONIBLE", etiqueta: "Disponible (POS)", color: "bg-emerald-100 text-emerald-800" },
-  { valor: "POR_INCIDENCIA", etiqueta: "Por Incidencia (Repuesto)", color: "bg-amber-100 text-amber-900" },
-  { valor: "DEFECTUOSO", etiqueta: "Defectuoso", color: "bg-red-100 text-red-700" },
+  { valor: "POR_INCIDENCIA", etiqueta: "Por Incidencia", color: "bg-amber-100 text-amber-900" },
   { valor: "RESERVADO", etiqueta: "Reservado", color: "bg-violet-100 text-violet-800" },
   { valor: "EN_GARANTIA", etiqueta: "En Garantía", color: "bg-indigo-100 text-indigo-800" },
 ];
@@ -57,6 +56,9 @@ const OPCIONES_ESTADO: { valor: string; etiqueta: string; color: string }[] = [
 function etiquetaDeEstado(estado: string): { texto: string; color: string } {
   if (estado === "LISTO" || estado === "DISPONIBLE") {
     return { texto: "Disponible (POS)", color: "bg-emerald-100 text-emerald-800" };
+  }
+  if (estado === "DEFECTUOSO" || estado === "POR_INCIDENCIA") {
+    return { texto: "Por Incidencia", color: "bg-amber-100 text-amber-900" };
   }
   const found = OPCIONES_ESTADO.find((o) => o.valor === estado);
   if (found) return { texto: found.etiqueta, color: found.color };
