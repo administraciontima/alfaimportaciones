@@ -78,6 +78,9 @@ MAPA_ESTADOS_EQUIPO: dict[str, str] = {
     "PENDIENTE_REVISION": EstadoEquipo.PENDIENTE_REVISION.value,
     "POR_PREPARAR": EstadoEquipo.POR_PREPARAR.value,
     "EN_PREPARACION": EstadoEquipo.EN_PREPARACION.value,
+    "POR_INCIDENCIA": EstadoEquipo.POR_INCIDENCIA.value,
+    "INCIDENCIA": EstadoEquipo.POR_INCIDENCIA.value,
+    "INCIDENCIAS": EstadoEquipo.POR_INCIDENCIA.value,
     "DEFECTUOSO": EstadoEquipo.DEFECTUOSO.value,
     "RESERVADO": EstadoEquipo.RESERVADO.value,
     "EN_GARANTIA": EstadoEquipo.EN_GARANTIA.value,
@@ -90,6 +93,7 @@ ESTADOS_ETIQUETA_UI: dict[str, str] = {
     EstadoEquipo.PENDIENTE_REVISION.value: "Pendiente Revisión",
     EstadoEquipo.POR_PREPARAR.value: "Por Preparar",
     EstadoEquipo.EN_PREPARACION.value: "En Preparación",
+    EstadoEquipo.POR_INCIDENCIA.value: "Por Incidencia",
     EstadoEquipo.DEFECTUOSO.value: "Defectuoso",
     EstadoEquipo.RESERVADO.value: "Reservado",
     EstadoEquipo.EN_GARANTIA.value: "En Garantía",
@@ -844,8 +848,14 @@ def cambiar_estado_masivo(
         eq.estado = estado_destino
         if estado_destino == EstadoEquipo.LISTO.value:
             eq.sub_almacen = SubAlmacenGuaparo.PRODUCTO_TERMINADO.value
-        elif estado_destino == EstadoEquipo.POR_INCIDENCIA.value:
+        elif estado_destino in {
+            EstadoEquipo.POR_INCIDENCIA.value,
+            EstadoEquipo.DEFECTUOSO.value,
+            EstadoEquipo.HOSPITAL.value,
+        }:
             eq.sub_almacen = SubAlmacenGuaparo.INCIDENCIAS.value
+        elif estado_destino == EstadoEquipo.CEMENTERIO.value:
+            eq.sub_almacen = SubAlmacenGuaparo.CEMENTERIO.value
         elif estado_destino in {
             EstadoEquipo.POR_PREPARAR.value,
             EstadoEquipo.EN_PREPARACION.value,

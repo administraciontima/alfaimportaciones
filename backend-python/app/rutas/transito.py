@@ -44,7 +44,7 @@ ROLES_RECIBIR_TRANSITO = (
 MAPA_ESTADO_RECEPCION = {
     "PENDIENTE_REVISION": EstadoEquipo.PENDIENTE_REVISION.value,
     "EN_PREPARACION": EstadoEquipo.EN_PREPARACION.value,
-    "POR_INCIDENCIA": EstadoEquipo.DEFECTUOSO.value,
+    "POR_INCIDENCIA": EstadoEquipo.POR_INCIDENCIA.value,
     "DEFECTUOSO": EstadoEquipo.DEFECTUOSO.value,
     "LISTO": EstadoEquipo.LISTO.value,
     "DISPONIBLE": EstadoEquipo.LISTO.value,
