@@ -9,8 +9,10 @@ import {
   FileText,
   History,
   Loader2,
+  PackagePlus,
   Printer,
   Search,
+  ShoppingCart,
   Wrench,
   X,
 } from "lucide-react";
@@ -20,8 +22,10 @@ import ModalCargaMasiva, {
 import ModalCargaMasivaPreparacion, {
   descargarPlantillaPreparacion28,
 } from "@/components/ModalCargaMasivaPreparacion";
+import ModalSolicitarRepuestoLote from "@/components/ModalSolicitarRepuestoLote";
 import PanelReporteDiarioEquipos from "@/components/PanelReporteDiarioEquipos";
 import PanelComponentesDanados from "@/components/PanelComponentesDanados";
+import PanelRequisicionCompraRepuestos from "@/components/PanelRequisicionCompraRepuestos";
 import { suscribirEscaner } from "@/lib/escanerBus";
 import { abrirPdfEnPestanaApi, ErrorApi, solicitarApi } from "@/servicios/api";
 import type { Sucursal } from "@/tipos/dominio";
@@ -69,6 +73,7 @@ export default function PaginaPreparaciones() {
   // Filtros
   const [busqueda, setBusqueda] = useState("");
   const [filtroSucursal, setFiltroSucursal] = useState("");
+  const [filtroModelo, setFiltroModelo] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
   const [soloPreparadosHoy, setSoloPreparadosHoy] = useState(false);
   const [soloSinEtiqueta, setSoloSinEtiqueta] = useState(false);
@@ -84,6 +89,8 @@ export default function PaginaPreparaciones() {
   const [modalPrep28, setModalPrep28] = useState(false);
   const [modalReporteDiario, setModalReporteDiario] = useState(false);
   const [modalDanados, setModalDanados] = useState(false);
+  const [modalRepuestoLote, setModalRepuestoLote] = useState(false);
+  const [modalRequisicionCompra, setModalRequisicionCompra] = useState(false);
   const [historialEquipo, setHistorialEquipo] = useState<EquipoInventario | null>(null);
 
   useEffect(() => {
@@ -147,9 +154,16 @@ export default function PaginaPreparaciones() {
     [equipos, fechaHoyIso]
   );
 
+  const modelosUnicos = useMemo(
+    () =>
+      Array.from(new Set(equipos.map((e) => (e.modelo || "").trim()).filter(Boolean))).sort(),
+    [equipos]
+  );
+
   const equiposFiltrados = useMemo(() => {
     return equipos.filter((eq) => {
       if (filtroSucursal && String(eq.ubicacion_id) !== filtroSucursal) return false;
+      if (filtroModelo && (eq.modelo || "").trim() !== filtroModelo) return false;
       if (filtroEstado) {
         const estadoTarget = filtroEstado === "DISPONIBLE" ? "LISTO" : filtroEstado;
         if (eq.estado !== estadoTarget) return false;
@@ -163,7 +177,7 @@ export default function PaginaPreparaciones() {
       }
       return true;
     });
-  }, [equipos, filtroSucursal, filtroEstado, soloPreparadosHoy, soloSinEtiqueta, fechaHoyIso, busqueda]);
+  }, [equipos, filtroSucursal, filtroModelo, filtroEstado, soloPreparadosHoy, soloSinEtiqueta, fechaHoyIso, busqueda]);
 
   const imprimirEtiquetasLote = async (
     ids: number[],
@@ -305,6 +319,14 @@ export default function PaginaPreparaciones() {
           </button>
           <button
             type="button"
+            onClick={() => setModalRequisicionCompra(true)}
+            className="inline-flex items-center gap-2 rounded-xl border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100 cursor-pointer"
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+            Requisición de Compras (Repuestos)
+          </button>
+          <button
+            type="button"
             onClick={() => setModalDanados(true)}
             className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
           >
@@ -335,7 +357,7 @@ export default function PaginaPreparaciones() {
       )}
 
       {/* Filtros */}
-      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-5">
         <div className="relative md:col-span-2">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
@@ -359,6 +381,18 @@ export default function PaginaPreparaciones() {
           ))}
         </select>
         <select
+          value={filtroModelo}
+          onChange={(e) => setFiltroModelo(e.target.value)}
+          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+        >
+          <option value="">Todos los modelos</option>
+          {modelosUnicos.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <select
           value={filtroEstado}
           onChange={(e) => setFiltroEstado(e.target.value)}
           className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
@@ -370,7 +404,7 @@ export default function PaginaPreparaciones() {
             </option>
           ))}
         </select>
-        <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+        <div className="md:col-span-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -450,6 +484,14 @@ export default function PaginaPreparaciones() {
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModalRepuestoLote(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer"
+            >
+              <PackagePlus className="h-3.5 w-3.5" />
+              + Solicitar Repuesto en Lote ({seleccionados.length} equipos)
+            </button>
             <button
               type="button"
               onClick={() => void imprimirEtiquetasLote(seleccionados, "termica")}
@@ -760,6 +802,50 @@ export default function PaginaPreparaciones() {
           </div>
         </div>
       )}
+
+      {/* Modal Requisición de Compras (Repuestos) */}
+      {modalRequisicionCompra && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-black text-[#001D3D]">
+                Requisición de Compras (Repuestos) — Consolidado Taller y Logística
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalRequisicionCompra(false)}
+                className="rounded-lg p-1.5 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <PanelRequisicionCompraRepuestos origenInicial="TODOS" />
+          </div>
+        </div>
+      )}
+
+      {/* Modal Solicitar Repuesto en Lote */}
+      <ModalSolicitarRepuestoLote
+        abierto={modalRepuestoLote}
+        alCerrar={() => setModalRepuestoLote(false)}
+        origen="TALLER"
+        equiposSeleccionados={equiposFiltrados
+          .filter((e) => seleccionados.includes(e.id))
+          .map((e) => ({
+            id: e.id,
+            serial: e.serial,
+            modelo: e.modelo,
+          }))}
+        alCompletar={(res) => {
+          setExito(
+            `Requerimientos asignados: ${res.creados} nuevo(s) en ${res.equipos_procesados} equipo(s)` +
+              (res.duplicados_omitidos > 0
+                ? ` (${res.duplicados_omitidos} duplicado(s) omitido(s)).`
+                : ".")
+          );
+          setSeleccionados([]);
+        }}
+      />
 
       {/* Modal Carga Masiva */}
       <ModalCargaMasiva

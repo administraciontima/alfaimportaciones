@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Cpu } from "lucide-react";
+import { AlertCircle, CheckCircle2, Cpu, ShoppingCart } from "lucide-react";
 import BuscadorTabla from "@/componentes/BuscadorTabla";
+import PanelRequisicionCompraRepuestos from "@/components/PanelRequisicionCompraRepuestos";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 import type { EstadoRepuesto, RepuestoSolicitado } from "@/tipos/taller";
@@ -15,6 +16,7 @@ export default function PaginaRepuestosTaller() {
     usuario?.rol === "ADMINISTRACION" ||
     usuario?.rol === "LOGISTICA";
 
+  const [vistaActiva, setVistaActiva] = useState<"TALLER" | "COMPRAS">("COMPRAS");
   const [repuestos, setRepuestos] = useState<RepuestoSolicitado[]>([]);
   const [busqueda, setBusqueda] = useState("");
   const [cargando, setCargando] = useState(true);
@@ -90,15 +92,47 @@ export default function PaginaRepuestosTaller() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-black text-slate-900">
-          Repuestos Solicitados (Taller ↔ Logística)
-        </h2>
-        <p className="text-sm text-slate-500">
-          Cuando Logística marca un repuesto como RECIBIDO, se notifica
-          automáticamente en la cola de preparaciones del técnico.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-black text-slate-900">
+            Repuestos y Requisición de Compras (Taller ↔ Logística)
+          </h2>
+          <p className="text-sm text-slate-500">
+            Consolidado de requerimientos con cruce en vivo contra ALM-01 Guaparo y seguimiento de solicitudes de taller.
+          </p>
+        </div>
+        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => setVistaActiva("COMPRAS")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+              vistaActiva === "COMPRAS"
+                ? "bg-[#003566] text-white shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <ShoppingCart className="w-3.5 h-3.5" /> Requisición de Compras (Repuestos)
+          </button>
+          <button
+            type="button"
+            onClick={() => setVistaActiva("TALLER")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+              vistaActiva === "TALLER"
+                ? "bg-[#003566] text-white shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5" /> Cola Individual Taller ({repuestos.length})
+          </button>
+        </div>
       </div>
+
+      {vistaActiva === "COMPRAS" ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <PanelRequisicionCompraRepuestos origenInicial="TODOS" />
+        </div>
+      ) : (
+        <>
 
       {error && (
         <div className="flex items-center gap-2.5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
@@ -215,6 +249,8 @@ export default function PaginaRepuestosTaller() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -12,10 +12,12 @@ import {
   History,
   KeyRound,
   Package,
+  PackagePlus,
   Plus,
   RefreshCw,
   Search,
   Settings,
+  ShoppingCart,
   Skull,
   Trash2,
   Wrench,
@@ -24,6 +26,8 @@ import {
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, solicitarApi } from "@/servicios/api";
 import ModalCargaMasivaRecepcion from "@/components/ModalCargaMasivaRecepcion";
+import ModalSolicitarRepuestoLote from "@/components/ModalSolicitarRepuestoLote";
+import PanelRequisicionCompraRepuestos from "@/components/PanelRequisicionCompraRepuestos";
 
 interface TarjetaSub {
   clave: string;
@@ -120,6 +124,10 @@ export default function PaginaSubAlmacenesGuaparo() {
 
   const [tabActiva, setTabActiva] = useState<string>("PREPARACION");
   const [buscar, setBuscar] = useState("");
+  const [filtroModelo, setFiltroModelo] = useState("");
+  const [filtroEstadoEq, setFiltroEstadoEq] = useState("");
+  const [seleccionadosIds, setSeleccionadosIds] = useState<number[]>([]);
+  const [modalRepuestoLote, setModalRepuestoLote] = useState(false);
   const [almacenNombre, setAlmacenNombre] = useState("Almacén Guaparo Norte");
   const [tarjetas, setTarjetas] = useState<TarjetaSub[]>([]);
   const [componentes, setComponentes] = useState<ComponenteStock[]>([]);
@@ -166,6 +174,10 @@ export default function PaginaSubAlmacenesGuaparo() {
   const [hojaVida, setHojaVida] = useState<HojaVidaResp | null>(null);
 
   const cargarTodo = useCallback(async () => {
+    if (tabActiva === "REQUISICION_COMPRA") {
+      setCargando(false);
+      return;
+    }
     setCargando(true);
     setError(null);
     try {
@@ -202,8 +214,48 @@ export default function PaginaSubAlmacenesGuaparo() {
   }, [tabActiva, buscar]);
 
   useEffect(() => {
+    setSeleccionadosIds([]);
+    setFiltroModelo("");
+    setFiltroEstadoEq("");
     void cargarTodo();
-  }, [cargarTodo]);
+  }, [cargarTodo, tabActiva]);
+
+  const modelosUnicos = useMemo(
+    () =>
+      Array.from(
+        new Set(equipos.map((e) => `${e.marca} ${e.modelo}`.trim()).filter(Boolean))
+      ).sort(),
+    [equipos]
+  );
+
+  const estadosUnicos = useMemo(
+    () => Array.from(new Set(equipos.map((e) => e.estado).filter(Boolean))).sort(),
+    [equipos]
+  );
+
+  const equiposFiltrados = useMemo(() => {
+    return equipos.filter((eq) => {
+      const modeloComp = `${eq.marca} ${eq.modelo}`.trim();
+      if (filtroModelo && modeloComp !== filtroModelo) return false;
+      if (filtroEstadoEq && eq.estado !== filtroEstadoEq) return false;
+      return true;
+    });
+  }, [equipos, filtroModelo, filtroEstadoEq]);
+
+  const toggleSeleccionEq = (id: number) => {
+    setSeleccionadosIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleTodosEq = () => {
+    const idsVisibles = equiposFiltrados.map((e) => e.id);
+    if (seleccionadosIds.length === idsVisibles.length && idsVisibles.length > 0) {
+      setSeleccionadosIds([]);
+    } else {
+      setSeleccionadosIds(idsVisibles);
+    }
+  };
 
   // Preview en vivo del despiece
   useEffect(() => {
@@ -418,6 +470,17 @@ export default function PaginaSubAlmacenesGuaparo() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setTabActiva("REQUISICION_COMPRA")}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+              tabActiva === "REQUISICION_COMPRA"
+                ? "bg-amber-600 text-white shadow-sm"
+                : "border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900"
+            }`}
+          >
+            <ShoppingCart className="w-4 h-4" /> Requisición de Compras (Repuestos)
+          </button>
+          <button
+            type="button"
             onClick={() => setModalCargaMasiva(true)}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
           >
@@ -496,10 +559,15 @@ export default function PaginaSubAlmacenesGuaparo() {
         })}
       </div>
 
-      {/* Buscador */}
+      {/* Buscador o Vista Requisición de Compras */}
+      {tabActiva === "REQUISICION_COMPRA" ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <PanelRequisicionCompraRepuestos origenInicial="TODOS" />
+        </div>
+      ) : (
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[240px]">
+          <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               value={buscar}
@@ -508,10 +576,63 @@ export default function PaginaSubAlmacenesGuaparo() {
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
             />
           </div>
+          {tabActiva !== "COMPONENTES" && tabActiva !== "CEMENTERIO" && (
+            <>
+              <select
+                value={filtroModelo}
+                onChange={(e) => setFiltroModelo(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+              >
+                <option value="">Todos los modelos ({modelosUnicos.length})</option>
+                {modelosUnicos.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filtroEstadoEq}
+                onChange={(e) => setFiltroEstadoEq(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+              >
+                <option value="">Todos los estados</option>
+                {estadosUnicos.map((est) => (
+                  <option key={est} value={est}>
+                    {est}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <span className="text-xs font-semibold text-slate-500">
             Sub-almacén activo: <b className="text-[#003566]">{tabActiva}</b>
           </span>
         </div>
+
+        {seleccionadosIds.length > 0 &&
+          tabActiva !== "COMPONENTES" &&
+          tabActiva !== "CEMENTERIO" && (
+            <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 shadow-sm">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                <span>{seleccionadosIds.length} equipo(s) marcado(s)</span>
+                <button
+                  type="button"
+                  onClick={() => setSeleccionadosIds([])}
+                  className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalRepuestoLote(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#003566] px-4 py-2 text-xs font-bold text-white hover:bg-[#001D3D] shadow-xs cursor-pointer"
+              >
+                <PackagePlus className="w-4 h-4" />+ Solicitar Repuesto en Lote (
+                {seleccionadosIds.length} equipos)
+              </button>
+            </div>
+          )}
 
         {cargando ? (
           <p className="text-sm text-slate-500 py-8 text-center">Cargando inventario del sub-almacén...</p>
@@ -638,6 +759,16 @@ export default function PaginaSubAlmacenesGuaparo() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-left text-slate-500 uppercase">
+                  <th className="py-2 pr-2 w-8">
+                    <input
+                      type="checkbox"
+                      checked={
+                        equiposFiltrados.length > 0 &&
+                        seleccionadosIds.length === equiposFiltrados.length
+                      }
+                      onChange={toggleTodosEq}
+                    />
+                  </th>
                   <th className="py-2 pr-3">Serial</th>
                   <th className="py-2 pr-3">Equipo</th>
                   <th className="py-2 pr-3">Estado</th>
@@ -648,15 +779,22 @@ export default function PaginaSubAlmacenesGuaparo() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums">
-                {equipos.length === 0 ? (
+                {equiposFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-400">
+                    <td colSpan={8} className="py-8 text-center text-slate-400">
                       No hay equipos en este sub-almacén.
                     </td>
                   </tr>
                 ) : (
-                  equipos.map((eq) => (
+                  equiposFiltrados.map((eq) => (
                     <tr key={eq.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 pr-2">
+                        <input
+                          type="checkbox"
+                          checked={seleccionadosIds.includes(eq.id)}
+                          onChange={() => toggleSeleccionEq(eq.id)}
+                        />
+                      </td>
                       <td className="py-2.5 pr-3 font-mono font-bold text-[#003566]">
                         <div>{eq.serial}</div>
                         {eq.serial_provisional && (
@@ -764,6 +902,7 @@ export default function PaginaSubAlmacenesGuaparo() {
           </div>
         )}
       </div>
+      )}
 
       {/* Modal Recepción con Desarme Rápido */}
       {modalDesarme && (
@@ -1284,6 +1423,29 @@ export default function PaginaSubAlmacenesGuaparo() {
           </form>
         </div>
       )}
+
+      <ModalSolicitarRepuestoLote
+        abierto={modalRepuestoLote}
+        alCerrar={() => setModalRepuestoLote(false)}
+        origen={tabActiva === "INCIDENCIAS" ? "TALLER" : "LOGISTICA"}
+        equiposSeleccionados={equiposFiltrados
+          .filter((e) => seleccionadosIds.includes(e.id))
+          .map((e) => ({
+            id: e.id,
+            serial: e.serial,
+            marca: e.marca,
+            modelo: e.modelo,
+          }))}
+        alCompletar={(res) => {
+          setMensaje(
+            `Requerimientos asignados: ${res.creados} nuevo(s) en ${res.equipos_procesados} equipo(s)` +
+              (res.duplicados_omitidos > 0
+                ? ` (${res.duplicados_omitidos} duplicado(s) omitido(s)).`
+                : ".")
+          );
+          setSeleccionadosIds([]);
+        }}
+      />
     </div>
   );
 }
