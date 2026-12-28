@@ -875,6 +875,26 @@ def cambiar_estado_masivo(
                 nota_tecnica=datos.observacion.strip(),
             )
         )
+        if estado_anterior == EstadoEquipo.LISTO.value and estado_destino in {
+            EstadoEquipo.CEMENTERIO.value,
+            EstadoEquipo.RESERVADO.value,
+            EstadoEquipo.POR_INCIDENCIA.value,
+            EstadoEquipo.EN_GARANTIA.value,
+        }:
+            from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+            from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+            registrar_alerta_auditoria(
+                bd,
+                tipo_alerta=TipoAlertaAuditoria.EQUIPO_SALIDA_SIN_NOTA,
+                severidad=SeveridadAlertaAuditoria.ALTA,
+                usuario_actor_id=usuario_actual.id,
+                entidad_tipo="EQUIPO",
+                entidad_id=eq.serial,
+                valor_anterior={"serial": eq.serial, "estado": estado_anterior, "sucursal_id": eq.ubicacion_id},
+                valor_nuevo={"serial": eq.serial, "estado": estado_destino, "sub_almacen": eq.sub_almacen},
+                motivo=datos.observacion.strip() or f"Cambio de estado de LISTO a {estado_destino} sin nota de venta ni traslado",
+            )
         actualizados.append(serializar_equipo(eq, incluir_costos))
 
     bd.commit()

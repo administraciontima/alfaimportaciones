@@ -749,6 +749,29 @@ def actualizar_permisos_usuario(
             ),
         )
     )
+    from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+    from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+    set_ant = set(anteriores)
+    set_nvo = set(nuevos)
+    registrar_alerta_auditoria(
+        bd,
+        tipo_alerta=TipoAlertaAuditoria.PERMISO_USUARIO_MODIFICADO,
+        severidad=SeveridadAlertaAuditoria.CRITICA,
+        usuario_actor_id=usuario_actual.id,
+        entidad_tipo="USUARIO",
+        entidad_id=str(usuario.id),
+        valor_anterior={"usuario": usuario.nombre, "rol": usuario.rol, "permisos": anteriores},
+        valor_nuevo={
+            "usuario": usuario.nombre,
+            "rol": usuario.rol,
+            "es_personalizado": es_personalizado,
+            "agregados": sorted(set_nvo - set_ant),
+            "removidos": sorted(set_ant - set_nvo),
+            "permisos": nuevos,
+        },
+        motivo=f"Modificación de permisos de {usuario.nombre} ({usuario.rol})",
+    )
     bd.commit()
     bd.refresh(usuario)
 

@@ -8,6 +8,7 @@ import {
   ArrowLeftRight,
   Award,
   BarChart3,
+  Bell,
   Boxes,
   Building2,
   CheckSquare,
@@ -43,6 +44,7 @@ import {
 import BotonInstalarPWA from "@/components/BotonInstalarPWA";
 import EscanerGlobalTopbar from "@/components/EscanerGlobalTopbar";
 import CampanaAlertas from "@/components/CampanaAlertas";
+import CampanaAlertasAuditoria from "@/components/CampanaAlertasAuditoria";
 import LogoAlfa from "@/components/LogoAlfa";
 import ModalAperturaDiaria from "@/components/ModalAperturaDiaria";
 import ModalCambiarClave from "@/components/ModalCambiarClave";
@@ -247,6 +249,12 @@ export default function DisenoDashboard({
           etiqueta: "Auditoría",
           icono: <Shield className="w-4 h-4 shrink-0" />,
           visible: tieneMod("auditoria", esAdmin || esDirector),
+        },
+        {
+          href: "/dashboard/auditoria/alertas",
+          etiqueta: "Alertas Críticas",
+          icono: <Bell className="w-4 h-4 shrink-0 text-red-600" />,
+          visible: esAdmin || esDirector,
         },
         {
           href: "/dashboard/configuracion/metodos-pago-pos",
@@ -974,6 +982,7 @@ export default function DisenoDashboard({
                 {syncReciente ? "Actualizado" : "En vivo"}
               </span>
               <EscanerGlobalTopbar />
+              {(esAdmin || esDirector) && <CampanaAlertasAuditoria />}
               <BotonInstalarPWA compacto />
               {usuario.sucursal && (
                 <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/80 border border-gray-200/80 text-[#000814] font-semibold">

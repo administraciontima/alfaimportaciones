@@ -892,6 +892,22 @@ def reportar_componente_danado(
             ],
         )
 
+    if eq is None:
+        from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+        from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+        registrar_alerta_auditoria(
+            bd,
+            tipo_alerta=TipoAlertaAuditoria.REPUESTO_SIN_EQUIPO,
+            severidad=SeveridadAlertaAuditoria.ALTA,
+            usuario_actor_id=usuario_actual.id,
+            entidad_tipo="COMPONENTE_DANADO",
+            entidad_id=codigo,
+            valor_anterior={"sku": sku_norm, "origen": datos.origen},
+            valor_nuevo={"cantidad": int(datos.cantidad), "costo_total_usd": float(costo_total), "serial": None},
+            motivo=datos.motivo.strip(),
+        )
+
     bd.commit()
     bd.refresh(danado)
     return _serializar_danado_alm(danado)
@@ -958,6 +974,21 @@ def dar_de_baja_componente_danado(
                 },
             ],
         )
+
+    from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+    from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+    registrar_alerta_auditoria(
+        bd,
+        tipo_alerta=TipoAlertaAuditoria.AJUSTE_MANUAL_INVENTARIO,
+        severidad=SeveridadAlertaAuditoria.CRITICA,
+        usuario_actor_id=usuario_actual.id,
+        entidad_tipo="MERMA_7302",
+        entidad_id=item.codigo,
+        valor_anterior={"sku": item.sku, "cantidad": int(item.cantidad), "estado": "PENDIENTE_REVISION"},
+        valor_nuevo={"estado": item.estado, "monto_merma_usd": float(monto_baja)},
+        motivo=datos.motivo.strip(),
+    )
 
     bd.commit()
     bd.refresh(item)

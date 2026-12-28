@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import json
 from typing import Any, Literal
@@ -12,7 +12,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.base_datos import obtener_bd
-from app.modelos import Sucursal, Usuario
+from app.modelos import RolUsuario, Sucursal, Usuario
 from app.modelos_finanzas import Venta, VentaDetalle
 from app.modelos_logistica import Equipo, EstadoEquipo
 from app.modelos_prenotas import EstadoPreNota, PreNotaItem, PreNotaVenta
@@ -80,6 +80,7 @@ class PreNotaItemEntrada(BaseModel):
 
 class PreNotaCrearEntrada(BaseModel):
     sucursal_destino_id: int
+    fecha: date | None = None
     origen_venta: Literal["LEAD", "PASILLO"] = "LEAD"
     cliente_nombre: str = Field(min_length=2, max_length=160)
     cliente_cedula: str = Field(min_length=4, max_length=40)
@@ -183,6 +184,29 @@ def crear_pre_nota(
     suc = bd.query(Sucursal).filter(Sucursal.id == datos.sucursal_destino_id).first()
     if suc is None:
         raise HTTPException(status_code=404, detail="Sucursal destino no encontrada.")
+
+    from app.rutas.tasas import obtener_fecha_hoy as _hoy_ve_pn
+
+    hoy_pn = _hoy_ve_pn()
+    if datos.fecha is not None and datos.fecha != hoy_pn and usuario.rol not in (
+        RolUsuario.DIRECCION.value,
+        RolUsuario.ADMINISTRACION.value,
+        RolUsuario.DIRECTOR.value,
+    ):
+        from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+        from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+        registrar_alerta_auditoria(
+            bd,
+            tipo_alerta=TipoAlertaAuditoria.INTENTO_CAMBIO_FECHA_NOTA,
+            severidad=SeveridadAlertaAuditoria.ALTA,
+            usuario_actor_id=usuario.id,
+            entidad_tipo="PRE_NOTA",
+            entidad_id=f"SUC-{datos.sucursal_destino_id}",
+            valor_anterior={"fecha_enviada_cliente": datos.fecha.isoformat()},
+            valor_nuevo={"fecha_forzada_servidor": hoy_pn.isoformat()},
+            motivo=f"Intento de crear Pre-Nota con fecha {datos.fecha.isoformat()} por rol {usuario.rol}; forzada a fecha del servidor.",
+        )
 
     codigo = generar_codigo_prenota(bd)
     foto_ref: str | None = None

@@ -48,6 +48,15 @@ class TerceroCrearEntrada(BaseModel):
     rif_cedula: str = Field(default="", max_length=40)
     telefono: str = Field(default="", max_length=40)
     direccion: str = Field(default="", max_length=255)
+    cuenta_bancaria: str = Field(default="", max_length=160)
+
+
+class TerceroActualizarEntrada(BaseModel):
+    nombre: str | None = Field(default=None, min_length=2, max_length=160)
+    telefono: str | None = Field(default=None, max_length=40)
+    direccion: str | None = Field(default=None, max_length=255)
+    cuenta_bancaria: str | None = Field(default=None, max_length=160)
+    motivo: str = Field(default="", max_length=300)
 
 
 class ClienteRapidoCrearEntrada(BaseModel):
@@ -79,6 +88,7 @@ class TerceroSalida(BaseModel):
     rif_cedula: str
     telefono: str
     direccion: str = ""
+    cuenta_bancaria: str = ""
     activo: bool
 
 

@@ -139,6 +139,11 @@ export default function PaginaNuevaVentaPOS() {
     return `${y}-${m}-${day}`;
   }, []);
   const [fechaOperacion, setFechaOperacion] = useState<string>("");
+  const [motivoFechaManual, setMotivoFechaManual] = useState<string>("");
+  const puedeFechaManual =
+    usuario?.rol === "DIRECCION" ||
+    usuario?.rol === "ADMINISTRACION" ||
+    usuario?.rol === "DIRECTOR";
   const [copiadoDatosIdx, setCopiadoDatosIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -1009,7 +1014,8 @@ export default function PaginaNuevaVentaPOS() {
         method: "POST",
         body: JSON.stringify({
           sucursal_id: Number(sucursalId),
-          fecha: fechaOperacion || null,
+          fecha: puedeFechaManual ? fechaOperacion || null : null,
+          motivo_fecha_manual: puedeFechaManual ? motivoFechaManual.trim() : "",
           cliente_id: clienteId ? Number(clienteId) : null,
           asesor_id: asesorId ? Number(asesorId) : null,
           tecnico_id: tecnicoId ? Number(tecnicoId) : null,
@@ -1720,32 +1726,59 @@ export default function PaginaNuevaVentaPOS() {
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Fecha / Tasa BCV
               </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="date"
-                  max={hoyIso}
-                  value={fechaOperacion || hoyIso}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setFechaOperacion(!val || val === hoyIso ? "" : val);
-                  }}
-                  className={`w-full min-w-0 px-3 py-2 rounded-xl border text-sm bg-white ${
-                    fechaOperacion && fechaOperacion !== hoyIso
-                      ? "border-amber-400 bg-amber-50/70 font-bold text-amber-950"
-                      : "border-slate-300"
-                  }`}
-                />
-                {fechaOperacion && fechaOperacion !== hoyIso && (
-                  <button
-                    type="button"
-                    onClick={() => setFechaOperacion("")}
-                    title="Volver a fecha y tasa de hoy"
-                    className="px-2 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[11px] font-bold text-amber-900 shrink-0 cursor-pointer"
-                  >
-                    Hoy
-                  </button>
-                )}
-              </div>
+              {puedeFechaManual ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      max={hoyIso}
+                      value={fechaOperacion || hoyIso}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFechaOperacion(!val || val === hoyIso ? "" : val);
+                      }}
+                      className={`w-full min-w-0 px-3 py-2 rounded-xl border text-sm bg-white ${
+                        fechaOperacion && fechaOperacion !== hoyIso
+                          ? "border-amber-400 bg-amber-50/70 font-bold text-amber-950"
+                          : "border-slate-300"
+                      }`}
+                    />
+                    {fechaOperacion && fechaOperacion !== hoyIso && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFechaOperacion("");
+                          setMotivoFechaManual("");
+                        }}
+                        title="Volver a fecha y tasa de hoy"
+                        className="px-2 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[11px] font-bold text-amber-900 shrink-0 cursor-pointer"
+                      >
+                        Hoy
+                      </button>
+                    )}
+                  </div>
+                  {fechaOperacion && fechaOperacion !== hoyIso && (
+                    <input
+                      type="text"
+                      required
+                      value={motivoFechaManual}
+                      onChange={(e) => setMotivoFechaManual(e.target.value)}
+                      placeholder="Motivo de fecha retroactiva (auditoría)..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-950"
+                    />
+                  )}
+                </div>
+              ) : (
+                <div
+                  title="Fecha automática del servidor (bloqueada para este rol)"
+                  className="w-full min-w-0 px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-sm font-semibold text-slate-600 flex items-center justify-between gap-2 select-none"
+                >
+                  <span>{hoyIso}</span>
+                  <span className="text-[10px] font-bold uppercase text-slate-500 truncate">
+                    Fecha automática del sistema
+                  </span>
+                </div>
+              )}
             </div>
             <div className="min-w-0">
               <label className="block text-xs font-bold text-slate-700 mb-1">

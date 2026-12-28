@@ -56,6 +56,7 @@ class VueltoPagoMovilEntrada(BaseModel):
 class VentaCrearEntrada(BaseModel):
     sucursal_id: int
     fecha: date | None = None
+    motivo_fecha_manual: str = Field(default="", max_length=300)
     cliente_id: int | None = None
     asesor_id: int | None = None
     tecnico_id: int | None = None

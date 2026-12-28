@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from openpyxl import load_workbook
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -20,6 +21,7 @@ from app.esquemas_logistica import (
     FilaValidacionArchivo,
     GuiaCrearEntrada,
     GuiaRecibirEntrada,
+    TerceroActualizarEntrada,
     TerceroCrearEntrada,
     TerceroSalida,
     TrasladoAnularEntrada,
@@ -45,6 +47,7 @@ from app.modelos_logistica import (
     Tercero,
     TipoAjusteInventario,
     TipoMovimientoInventario,
+    TipoTercero,
     Traslado,
     TrasladoDetalle,
 )
@@ -235,7 +238,7 @@ def listar_terceros(
 @enrutador.post("/terceros", response_model=TerceroSalida, status_code=status.HTTP_201_CREATED)
 def crear_tercero(
     datos: TerceroCrearEntrada,
-    _usuario: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
     bd: Session = Depends(obtener_bd),
 ) -> TerceroSalida:
     nuevo = Tercero(
@@ -243,12 +246,141 @@ def crear_tercero(
         tipo=datos.tipo.value,
         rif_cedula=datos.rif_cedula.strip().upper(),
         telefono=datos.telefono.strip(),
+        direccion=datos.direccion.strip(),
+        cuenta_bancaria=(datos.cuenta_bancaria or "").strip(),
         activo=True,
     )
     bd.add(nuevo)
+    bd.flush()
+    if nuevo.cuenta_bancaria and nuevo.tipo in (TipoTercero.PROVEEDOR.value, TipoTercero.AMBOS.value):
+        from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+        from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+        registrar_alerta_auditoria(
+            bd,
+            tipo_alerta=TipoAlertaAuditoria.CUENTA_BANCARIA_PROVEEDOR_MODIFICADA,
+            severidad=SeveridadAlertaAuditoria.CRITICA,
+            usuario_actor_id=usuario_actual.id,
+            entidad_tipo="PROVEEDOR",
+            entidad_id=str(nuevo.id),
+            valor_anterior={"proveedor": nuevo.nombre, "cuenta_bancaria": ""},
+            valor_nuevo={"proveedor": nuevo.nombre, "cuenta_bancaria": nuevo.cuenta_bancaria},
+            motivo=f"Registro inicial de cuenta bancaria del proveedor {nuevo.nombre}",
+        )
     bd.commit()
     bd.refresh(nuevo)
     return TerceroSalida.model_validate(nuevo)
+
+
+@enrutador.put("/terceros/{tercero_id}", response_model=TerceroSalida)
+def actualizar_tercero(
+    tercero_id: int,
+    datos: TerceroActualizarEntrada,
+    usuario_actual: Usuario = Depends(requerir_roles(*ROLES_LOGISTICA)),
+    bd: Session = Depends(obtener_bd),
+) -> TerceroSalida:
+    tercero = bd.query(Tercero).filter(Tercero.id == tercero_id).first()
+    if tercero is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tercero no encontrado.")
+
+    cuenta_anterior = (tercero.cuenta_bancaria or "").strip()
+    if datos.nombre is not None:
+        tercero.nombre = datos.nombre.strip()
+    if datos.telefono is not None:
+        tercero.telefono = datos.telefono.strip()
+    if datos.direccion is not None:
+        tercero.direccion = datos.direccion.strip()
+    if datos.cuenta_bancaria is not None:
+        cuenta_nueva = datos.cuenta_bancaria.strip()
+        if cuenta_nueva != cuenta_anterior and tercero.tipo in (
+            TipoTercero.PROVEEDOR.value,
+            TipoTercero.AMBOS.value,
+        ):
+            from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+            from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+            registrar_alerta_auditoria(
+                bd,
+                tipo_alerta=TipoAlertaAuditoria.CUENTA_BANCARIA_PROVEEDOR_MODIFICADA,
+                severidad=SeveridadAlertaAuditoria.CRITICA,
+                usuario_actor_id=usuario_actual.id,
+                entidad_tipo="PROVEEDOR",
+                entidad_id=str(tercero.id),
+                valor_anterior={"proveedor": tercero.nombre, "cuenta_bancaria": cuenta_anterior},
+                valor_nuevo={"proveedor": tercero.nombre, "cuenta_bancaria": cuenta_nueva},
+                motivo=datos.motivo.strip() or f"Cambio de cuenta bancaria del proveedor {tercero.nombre}",
+            )
+        tercero.cuenta_bancaria = cuenta_nueva
+
+    bd.commit()
+    bd.refresh(tercero)
+    return TerceroSalida.model_validate(tercero)
+
+
+class CompraCostoModificarEntrada(BaseModel):
+    monto_mercancia_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    envio_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    otros_gastos_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    motivo: str = Field(min_length=3, max_length=500)
+
+
+@enrutador.patch("/compras/{compra_id}/costo")
+def modificar_costo_compra(
+    compra_id: int,
+    datos: CompraCostoModificarEntrada,
+    usuario_actual: Usuario = Depends(
+        requerir_roles(
+            RolUsuario.DIRECCION.value,
+            RolUsuario.ADMINISTRACION.value,
+            RolUsuario.DIRECTOR.value,
+        )
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    compra = bd.query(Compra).filter(Compra.id == compra_id).first()
+    if compra is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Compra no encontrada.")
+
+    anterior = {
+        "monto_mercancia_usd": float(compra.monto_mercancia_usd or 0),
+        "envio_usd": float(compra.envio_usd or 0),
+        "otros_gastos_usd": float(compra.otros_gastos_usd or 0),
+    }
+    if datos.monto_mercancia_usd is not None:
+        compra.monto_mercancia_usd = datos.monto_mercancia_usd
+    if datos.envio_usd is not None:
+        compra.envio_usd = datos.envio_usd
+    if datos.otros_gastos_usd is not None:
+        compra.otros_gastos_usd = datos.otros_gastos_usd
+
+    nuevo = {
+        "monto_mercancia_usd": float(compra.monto_mercancia_usd or 0),
+        "envio_usd": float(compra.envio_usd or 0),
+        "otros_gastos_usd": float(compra.otros_gastos_usd or 0),
+    }
+
+    from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+    from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+    registrar_alerta_auditoria(
+        bd,
+        tipo_alerta=TipoAlertaAuditoria.COSTO_COMPRA_MODIFICADO,
+        severidad=SeveridadAlertaAuditoria.CRITICA,
+        usuario_actor_id=usuario_actual.id,
+        entidad_tipo="COMPRA",
+        entidad_id=compra.numero_compra,
+        valor_anterior=anterior,
+        valor_nuevo=nuevo,
+        motivo=datos.motivo.strip(),
+    )
+    bd.commit()
+    bd.refresh(compra)
+    return {
+        "id": compra.id,
+        "numero_compra": compra.numero_compra,
+        "anterior": anterior,
+        "nuevo": nuevo,
+    }
 
 
 @enrutador.get("/verificadores")
@@ -2305,6 +2437,30 @@ def revisar_ajuste_inventario(
                     usuario_id=usuario_actual.id,
                 )
             )
+
+        from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+        from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+        registrar_alerta_auditoria(
+            bd,
+            tipo_alerta=TipoAlertaAuditoria.AJUSTE_MANUAL_INVENTARIO,
+            severidad=SeveridadAlertaAuditoria.CRITICA,
+            usuario_actor_id=usuario_actual.id,
+            entidad_tipo="AJUSTE_INVENTARIO",
+            entidad_id=ajuste.numero_ajuste,
+            valor_anterior={
+                "tipo": ajuste.tipo,
+                "sucursal_id": ajuste.sucursal_id,
+                "equipo_id": ajuste.equipo_id,
+                "articulo_id": ajuste.articulo_id,
+            },
+            valor_nuevo={
+                "estado": ajuste.estado,
+                "cantidad": ajuste.cantidad,
+                "solicitado_por_id": ajuste.solicitado_por_id,
+            },
+            motivo=ajuste.motivo,
+        )
 
     bd.commit()
     return {

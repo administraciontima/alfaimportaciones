@@ -796,13 +796,62 @@ def crear_venta(
     usuario_actual: Usuario = Depends(requerir_escritura_operativa),
     bd: Session = Depends(obtener_bd),
 ) -> dict[str, Any]:
+    from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+    from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
     hoy = obtener_fecha_hoy()
-    fecha_op = datos.fecha or hoy
-    if fecha_op > hoy:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La fecha de operación no puede ser futura.",
-        )
+    roles_fecha_manual = {
+        RolUsuario.DIRECCION.value,
+        RolUsuario.ADMINISTRACION.value,
+        RolUsuario.DIRECTOR.value,
+    }
+    fecha_solicitada = datos.fecha
+    if fecha_solicitada is not None and fecha_solicitada != hoy:
+        if usuario_actual.rol not in roles_fecha_manual:
+            # Bloqueo estricto: fuerza fecha actual del servidor (America/Caracas) y deja alerta inmutable
+            registrar_alerta_auditoria(
+                bd,
+                tipo_alerta=TipoAlertaAuditoria.INTENTO_CAMBIO_FECHA_NOTA,
+                severidad=SeveridadAlertaAuditoria.ALTA,
+                usuario_actor_id=usuario_actual.id,
+                entidad_tipo="VENTA",
+                entidad_id=f"SUC-{datos.sucursal_id}",
+                valor_anterior={"fecha_enviada_cliente": fecha_solicitada.isoformat()},
+                valor_nuevo={"fecha_forzada_servidor": hoy.isoformat()},
+                motivo=f"Intento de emitir venta con fecha {fecha_solicitada.isoformat()} por rol {usuario_actual.rol}; forzada a fecha del servidor ({hoy.isoformat()}).",
+            )
+            fecha_op = hoy
+        else:
+            if fecha_solicitada > hoy:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="La fecha de operación no puede ser futura.",
+                )
+            fecha_op = fecha_solicitada
+            from app.modelos_admin import AuditoriaSistema
+            import json as _json_vta_fecha
+
+            bd.add(
+                AuditoriaSistema(
+                    usuario_id=usuario_actual.id,
+                    usuario_nombre=usuario_actual.nombre,
+                    rol=usuario_actual.rol,
+                    modulo="VENTAS",
+                    accion="EMISION_VENTA_FECHA_MANUAL",
+                    entidad_id=f"SUC-{datos.sucursal_id}",
+                    datos_anteriores_json=_json_vta_fecha.dumps({"fecha_servidor": hoy.isoformat()}),
+                    datos_nuevos_json=_json_vta_fecha.dumps(
+                        {
+                            "fecha_manual_usada": True,
+                            "fecha_aplicada": fecha_op.isoformat(),
+                            "motivo": (datos.motivo_fecha_manual or datos.nota or "Fecha manual autorizada").strip(),
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+            )
+    else:
+        fecha_op = hoy
     verificar_mes_abierto(bd, fecha_op)
 
     from app.rutas.metodos_pago_pos import validar_pagos_contra_config_pos
@@ -1653,6 +1702,32 @@ def anular_venta(
     for cxc in venta.cuentas_por_cobrar:
         cxc.estado = EstadoCuentaPorCobrar.ANULADA.value
         cxc.saldo_pendiente_usd = Decimal("0")
+
+    from app.modelos_alertas_auditoria import SeveridadAlertaAuditoria, TipoAlertaAuditoria
+    from app.servicios.alertas_auditoria_servicio import registrar_alerta_auditoria
+
+    seriales_venta = [
+        det.equipo.serial for det in venta.detalles if det.equipo is not None and det.equipo.serial
+    ]
+    registrar_alerta_auditoria(
+        bd,
+        tipo_alerta=TipoAlertaAuditoria.VENTA_ANULADA_ELIMINADA,
+        severidad=SeveridadAlertaAuditoria.CRITICA,
+        usuario_actor_id=usuario_actual.id,
+        entidad_tipo="VENTA",
+        entidad_id=venta.numero_venta,
+        valor_anterior={
+            "venta_id": venta.id,
+            "numero_venta": venta.numero_venta,
+            "fecha": venta.fecha.isoformat() if venta.fecha else None,
+            "total_promo_usd": float(getattr(venta, "total_promo_usd", 0) or 0),
+            "total_regular_usd": float(getattr(venta, "total_regular_usd", 0) or 0),
+            "seriales": seriales_venta,
+            "estado": "ACTIVA",
+        },
+        valor_nuevo={"estado": EstadoVenta.ANULADA.value},
+        motivo=venta.motivo_anulacion,
+    )
 
     bd.commit()
     return {
