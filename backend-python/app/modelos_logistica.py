@@ -160,6 +160,9 @@ class Compra(Base):
     otros_gastos_usd: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"), nullable=False)
     llega_preparada: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     estado: Mapped[str] = mapped_column(String(25), default=EstadoCompra.PENDIENTE.value, nullable=False)
+    requisicion_compra_id: Mapped[int | None] = mapped_column(
+        ForeignKey("requisiciones_compra_repuestos.id"), index=True, nullable=True
+    )
     nota: Mapped[str] = mapped_column(Text, default="", nullable=False)
     creado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

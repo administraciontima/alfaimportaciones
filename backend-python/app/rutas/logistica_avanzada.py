@@ -294,6 +294,8 @@ class IngresoInventarioCrearEntrada(BaseModel):
     observaciones: str = Field(default="", max_length=500)
     costo_flete_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
     costo_aduana_otros_usd: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    metodo_prorrateo: str = Field(default="POR_UNIDAD", pattern="^(POR_UNIDAD|POR_VALOR_COSTO)$")
+    requisicion_compra_id: int | None = None
     tracking_guia: str = Field(default="", max_length=120)
     recibida: bool = True
     pagos_compra: list[PagoCompraEntrada] = Field(default_factory=list)
@@ -330,6 +332,77 @@ class CambioEstadoMasivoEntrada(BaseModel):
 # ---------------- Motor de Ingresos (CN / CI / CON) ----------------
 
 
+def _actualizar_rqc_por_recepcion(
+    bd: Session,
+    *,
+    requisicion_compra_id: int,
+    skus_recibidos: dict[str, int],
+    compra_codigo: str,
+) -> dict[str, Any] | None:
+    """Actualiza las líneas de una Requisición de Compra (RQC) cuando se recibe una compra vinculada."""
+    from app.modelos_repuestos_compra import (
+        EquipoRepuestoRequerido,
+        EstadoRepuestoRequerido,
+        EstadoRequisicionCompra,
+        RequisicionCompraRepuesto,
+    )
+
+    rqc = (
+        bd.query(RequisicionCompraRepuesto)
+        .filter(RequisicionCompraRepuesto.id == requisicion_compra_id)
+        .first()
+    )
+    if rqc is None:
+        return None
+
+    disponibles = {k.strip().upper(): int(v) for k, v in skus_recibidos.items() if v > 0}
+    reqs = (
+        bd.query(EquipoRepuestoRequerido)
+        .filter(
+            EquipoRepuestoRequerido.requisicion_compra_id == rqc.id,
+            EquipoRepuestoRequerido.estado.in_(
+                [
+                    EstadoRepuestoRequerido.EN_REQUISICION_COMPRA.value,
+                    EstadoRepuestoRequerido.PENDIENTE.value,
+                ]
+            ),
+        )
+        .order_by(EquipoRepuestoRequerido.id.asc())
+        .all()
+    )
+
+    cubiertos = 0
+    restantes = 0
+    for req in reqs:
+        sku_k = (req.sku_componente or "").strip().upper()
+        cant_req = int(req.cantidad or 1)
+        if sku_k and disponibles.get(sku_k, 0) >= cant_req:
+            disponibles[sku_k] -= cant_req
+            req.estado = EstadoRepuestoRequerido.RECIBIDO.value
+            req.observaciones = (
+                f"{req.observaciones} | Recibido en {compra_codigo}".strip(" |")
+                if req.observaciones
+                else f"Recibido en {compra_codigo}"
+            )
+            cubiertos += 1
+        else:
+            restantes += 1
+
+    if cubiertos > 0:
+        if restantes == 0:
+            rqc.estado = EstadoRequisicionCompra.CERRADA.value
+        else:
+            rqc.estado = EstadoRequisicionCompra.RECIBIDA_PARCIAL.value
+
+    return {
+        "rqc_id": rqc.id,
+        "rqc_codigo": rqc.codigo,
+        "rqc_estado": rqc.estado,
+        "requerimientos_recibidos": cubiertos,
+        "requerimientos_pendientes": restantes,
+    }
+
+
 def _ejecutar_ingreso_inventario(
     bd: Session,
     usuario: Usuario,
@@ -344,6 +417,8 @@ def _ejecutar_ingreso_inventario(
     items_normalizados: list[dict[str, Any]],
     recibida: bool = True,
     pagos_compra: list[PagoCompraEntrada] | None = None,
+    metodo_prorrateo: str = "POR_UNIDAD",
+    requisicion_compra_id: int | None = None,
 ) -> dict[str, Any]:
     prefijo_mapa = {
         "COMPRA_NACIONAL": "CN",
@@ -360,22 +435,50 @@ def _ejecutar_ingreso_inventario(
             detail="El ingreso debe contener al menos una unidad.",
         )
 
+    es_consignacion = tipo_ingreso == "CONSIGNACION"
     gastos_importacion = (
-        (costo_flete_usd + costo_aduana_otros_usd)
-        if tipo_ingreso == "COMPRA_INTERNACIONAL"
-        else Decimal("0")
-    )
-    prorrateo_unitario = (
-        (gastos_importacion / Decimal(total_unidades)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if gastos_importacion > 0
-        else Decimal("0")
+        (Decimal(str(costo_flete_usd or 0)) + Decimal(str(costo_aduana_otros_usd or 0))).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if not es_consignacion
+        else Decimal("0.00")
     )
 
     subtotal_items = sum(
-        Decimal(str(item["costo_unitario_usd"])) * int(item["cantidad"])
-        for item in items_normalizados
-    )
-    total_compra = subtotal_items + gastos_importacion
+        (Decimal(str(item["costo_unitario_usd"])) * int(item["cantidad"]) for item in items_normalizados),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_compra = (subtotal_items + gastos_importacion).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    # Calcular prorrateo exacto por línea (POR_UNIDAD o POR_VALOR_COSTO) manteniendo cuadre al centavo
+    metodo_norm = (metodo_prorrateo or "POR_UNIDAD").strip().upper()
+    prorrateo_por_linea: list[Decimal] = []
+    if gastos_importacion > Decimal("0.00"):
+        acumulado_gastos = Decimal("0.00")
+        n_items = len(items_normalizados)
+        for idx_i, item in enumerate(items_normalizados):
+            cant_i = int(item["cantidad"])
+            val_i = Decimal(str(item["costo_unitario_usd"])) * Decimal(cant_i)
+            if idx_i == n_items - 1:
+                gasto_linea = (gastos_importacion - acumulado_gastos).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            elif metodo_norm == "POR_VALOR_COSTO" and subtotal_items > Decimal("0.00"):
+                gasto_linea = (gastos_importacion * val_i / subtotal_items).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            else:
+                gasto_linea = (gastos_importacion * Decimal(cant_i) / Decimal(total_unidades)).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            acumulado_gastos += gasto_linea
+            prorrateo_por_linea.append(gasto_linea)
+        prorrateo_unitario = (gastos_importacion / Decimal(total_unidades)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    else:
+        prorrateo_por_linea = [Decimal("0.00") for _ in items_normalizados]
+        prorrateo_unitario = Decimal("0.00")
 
     nota_compuesta = observaciones.strip()
     if referencia_factura.strip():
@@ -397,8 +500,9 @@ def _ejecutar_ingreso_inventario(
         proveedor_nombre=proveedor_nombre.strip(),
         tracking_guia=tracking_guia.strip(),
         monto_mercancia_usd=subtotal_items,
-        envio_usd=costo_flete_usd if tipo_ingreso == "COMPRA_INTERNACIONAL" else Decimal("0"),
-        otros_gastos_usd=costo_aduana_otros_usd if tipo_ingreso == "COMPRA_INTERNACIONAL" else Decimal("0"),
+        envio_usd=costo_flete_usd if not es_consignacion else Decimal("0"),
+        otros_gastos_usd=costo_aduana_otros_usd if not es_consignacion else Decimal("0"),
+        requisicion_compra_id=requisicion_compra_id,
         creado_por_id=usuario.id,
         nota=nota_compuesta,
     )
@@ -409,14 +513,26 @@ def _ejecutar_ingreso_inventario(
     productos_creados = 0
     costo_eq_total = Decimal("0.00")
     costo_comp_total = Decimal("0.00")
-    es_consignacion = tipo_ingreso == "CONSIGNACION"
     ahora = datetime.now(timezone.utc)
+    skus_recibidos_map: dict[str, int] = {}
 
-    for item in items_normalizados:
+    from app.modelos_logistica import HistorialCostoEquipo
+    from app.servicios.subalmacenes_servicio import es_sucursal_almacen, ingresar_componente_ponderado
+
+    destino_es_guaparo = es_sucursal_almacen(almacen_destino)
+
+    for idx_i, item in enumerate(items_normalizados):
         articulo: CatalogoArticulo = item["articulo"]
         serial: str | None = item.get("serial")
         cantidad: int = int(item["cantidad"])
         costo_unit: Decimal = Decimal(str(item["costo_unitario_usd"]))
+        gasto_linea_i = prorrateo_por_linea[idx_i]
+        flete_unit_i = (
+            (gasto_linea_i / Decimal(cantidad)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if cantidad > 0
+            else Decimal("0.00")
+        )
+        costo_unit_con_flete = (costo_unit + flete_unit_i).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         precio_catalogo = (
             articulo.precios[0].precio_promo_usd
             if getattr(articulo, "precios", None)
@@ -435,7 +551,7 @@ def _ejecutar_ingreso_inventario(
         nota_item: str = item.get("nota") or ""
 
         if serial:
-            costo_eq_total += costo_unit + prorrateo_unitario
+            costo_eq_total += costo_unit + gasto_linea_i
             equipo = Equipo(
                 serial=serial,
                 articulo_id=articulo.id,
@@ -446,7 +562,9 @@ def _ejecutar_ingreso_inventario(
                 ubicacion_id=almacen_destino.id,
                 estado=estado_inicial,
                 costo_compra_usd=costo_unit,
-                costo_flete_usd=prorrateo_unitario,
+                costo_flete_usd=gasto_linea_i,
+                costo_base_usd=costo_unit + gasto_linea_i,
+                costo_final_usd=costo_unit + gasto_linea_i,
                 costo_taller_usd=Decimal("0"),
                 precio_promo_usd=precio_venta,
                 es_consignacion=es_consignacion,
@@ -467,6 +585,22 @@ def _ejecutar_ingreso_inventario(
                     nota_tecnica=f"Ingreso {numero_compra} ({tipo_ingreso})",
                 )
             )
+            if gasto_linea_i > Decimal("0.00"):
+                bd.add(
+                    HistorialCostoEquipo(
+                        equipo_id=equipo.id,
+                        evento="COMPRA_PRORRATEO_GASTOS",
+                        descripcion=(
+                            f"Compra {numero_compra} ({metodo_norm}): Mercancía ${costo_unit:.2f} "
+                            f"+ Prorrateo flete/gastos ${gasto_linea_i:.2f} = ${costo_unit + gasto_linea_i:.2f}"
+                        ),
+                        cantidad=1,
+                        monto_delta_usd=gasto_linea_i,
+                        costo_resultante_usd=costo_unit + gasto_linea_i,
+                        referencia=numero_compra,
+                        usuario_id=usuario.id,
+                    )
+                )
             if recibida:
                 bd.add(
                     MovimientoInventario(
@@ -475,7 +609,7 @@ def _ejecutar_ingreso_inventario(
                         equipo_id=equipo.id,
                         sucursal_id=almacen_destino.id,
                         cantidad=1,
-                        costo_unitario_usd=costo_unit + prorrateo_unitario,
+                        costo_unitario_usd=costo_unit + gasto_linea_i,
                         documento_ref=numero_compra,
                         motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
                         usuario_id=usuario.id,
@@ -483,7 +617,7 @@ def _ejecutar_ingreso_inventario(
                 )
             equipos_creados += 1
         else:
-            costo_comp_total += (costo_unit + prorrateo_unitario) * cantidad
+            costo_comp_total += (costo_unit * Decimal(cantidad)) + gasto_linea_i
             bd.add(
                 CompraComponente(
                     compra_id=compra.id,
@@ -491,7 +625,7 @@ def _ejecutar_ingreso_inventario(
                     cantidad=cantidad,
                     cantidad_recibida=cantidad if recibida else 0,
                     costo_unitario_usd=costo_unit,
-                    costo_flete_unitario_usd=prorrateo_unitario,
+                    costo_flete_unitario_usd=flete_unit_i,
                 )
             )
             if recibida:
@@ -502,13 +636,38 @@ def _ejecutar_ingreso_inventario(
                         equipo_id=None,
                         sucursal_id=almacen_destino.id,
                         cantidad=cantidad,
-                        costo_unitario_usd=costo_unit + prorrateo_unitario,
+                        costo_unitario_usd=costo_unit_con_flete,
                         documento_ref=numero_compra,
                         motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
                         usuario_id=usuario.id,
                     )
                 )
+                sku_up = (articulo.sku or "").strip().upper()
+                if sku_up:
+                    skus_recibidos_map[sku_up] = skus_recibidos_map.get(sku_up, 0) + cantidad
+                    if destino_es_guaparo:
+                        ingresar_componente_ponderado(
+                            bd,
+                            sku=sku_up,
+                            nombre=articulo.descripcion or sku_up,
+                            categoria=articulo.categoria or "COMPONENTE",
+                            cantidad=cantidad,
+                            costo_total_entrada_usd=(costo_unit * Decimal(cantidad)) + gasto_linea_i,
+                            sucursal_id=almacen_destino.id,
+                            referencia=numero_compra,
+                            motivo=f"Ingreso {tipo_ingreso} - {proveedor_nombre.strip()}",
+                            usuario_id=usuario.id,
+                        )
             productos_creados += cantidad
+
+    rqc_resultado = None
+    if requisicion_compra_id is not None and recibida and skus_recibidos_map:
+        rqc_resultado = _actualizar_rqc_por_recepcion(
+            bd,
+            requisicion_compra_id=requisicion_compra_id,
+            skus_recibidos=skus_recibidos_map,
+            compra_codigo=numero_compra,
+        )
 
     if not es_consignacion and ((pagos_compra and len(pagos_compra) > 0) or es_en_transito):
         from app.rutas.logistica import contabilizar_compra_y_financiamiento
@@ -537,11 +696,13 @@ def _ejecutar_ingreso_inventario(
         "almacen_destino": almacen_destino.nombre,
         "tracking_guia": compra.tracking_guia,
         "gastos_importacion_usd": redondear_usd(gastos_importacion),
+        "metodo_prorrateo": metodo_norm,
         "prorrateo_unitario_usd": redondear_usd(prorrateo_unitario),
         "total_compra_usd": redondear_usd(total_compra),
         "equipos_creados": equipos_creados,
         "productos_creados": productos_creados,
         "total_unidades": total_unidades,
+        "requisicion_compra": rqc_resultado,
     }
 
 
@@ -578,38 +739,53 @@ def crear_ingreso_inventario(
             desc_nueva = (it.descripcion or "").strip()
             es_equipo_por_tipo = (it.tipo_item or "").strip().upper() == TipoArticulo.EQUIPO.value
             if not sku_norm and not it.serial and not es_equipo_por_tipo and desc_nueva:
-                # Generar SKU automáticamente desde la descripción para componente/repuesto/accesorio
-                sku_auto = generar_sku_desde_descripcion(bd, desc_nueva, it.categoria)
-                tipo_nuevo = (
-                    TipoArticulo.ACCESORIO.value
-                    if (it.tipo_item or "").strip().upper() == TipoArticulo.ACCESORIO.value
-                    else TipoArticulo.COMPONENTE.value
-                )
-                articulo = CatalogoArticulo(
-                    sku=sku_auto,
-                    descripcion=desc_nueva,
-                    tipo=tipo_nuevo,
-                    categoria=(it.categoria or "General").strip() or "General",
-                    activo=True,
-                )
-                bd.add(articulo)
-                bd.flush()
-                bd.add(
-                    CatalogoPrecio(
-                        articulo_id=articulo.id,
-                        costo_referencia_usd=it.costo_unitario_usd,
-                        precio_promo_usd=(
-                            it.precio_venta_usd
-                            if it.precio_venta_usd is not None
-                            else it.costo_unitario_usd
-                        ),
-                        fecha_vigencia=hoy_ing,
-                        creado_por_id=usuario_actual.id,
+                # Anti-duplicación: normalizar y buscar si ya existe un SKU canónico equivalente
+                desc_norm_cmp = " ".join(desc_nueva.upper().split())
+                existente_canonico = (
+                    bd.query(CatalogoArticulo)
+                    .filter(
+                        CatalogoArticulo.activo.is_(True),
+                        func.upper(func.trim(CatalogoArticulo.descripcion)) == desc_norm_cmp,
                     )
+                    .first()
                 )
-                bd.flush()
-                mapa_art[articulo.sku] = articulo
-                sku_norm = articulo.sku
+                if existente_canonico is not None:
+                    articulo = existente_canonico
+                    mapa_art[articulo.sku] = articulo
+                    sku_norm = articulo.sku
+                else:
+                    # Generar SKU automáticamente desde la descripción para componente/repuesto/accesorio
+                    sku_auto = generar_sku_desde_descripcion(bd, desc_nueva, it.categoria)
+                    tipo_nuevo = (
+                        TipoArticulo.ACCESORIO.value
+                        if (it.tipo_item or "").strip().upper() == TipoArticulo.ACCESORIO.value
+                        else TipoArticulo.COMPONENTE.value
+                    )
+                    articulo = CatalogoArticulo(
+                        sku=sku_auto,
+                        descripcion=desc_nueva,
+                        tipo=tipo_nuevo,
+                        categoria=(it.categoria or "General").strip() or "General",
+                        activo=True,
+                    )
+                    bd.add(articulo)
+                    bd.flush()
+                    bd.add(
+                        CatalogoPrecio(
+                            articulo_id=articulo.id,
+                            costo_referencia_usd=it.costo_unitario_usd,
+                            precio_promo_usd=(
+                                it.precio_venta_usd
+                                if it.precio_venta_usd is not None
+                                else it.costo_unitario_usd
+                            ),
+                            fecha_vigencia=hoy_ing,
+                            creado_por_id=usuario_actual.id,
+                        )
+                    )
+                    bd.flush()
+                    mapa_art[articulo.sku] = articulo
+                    sku_norm = articulo.sku
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -678,7 +854,159 @@ def crear_ingreso_inventario(
         items_normalizados=items_norm,
         recibida=datos.recibida,
         pagos_compra=datos.pagos_compra,
+        metodo_prorrateo=datos.metodo_prorrateo,
+        requisicion_compra_id=datos.requisicion_compra_id,
     )
+
+
+@enrutador.get("/api/logistica/compras/sku-inteligencia")
+def consultar_inteligencia_sku_compra(
+    q: str = Query(default="", max_length=160),
+    _usuario: Usuario = Depends(
+        requerir_roles(
+            RolUsuario.DIRECCION.value,
+            RolUsuario.ADMINISTRACION.value,
+            RolUsuario.DIRECTOR.value,
+            RolUsuario.LOGISTICA.value,
+            RolUsuario.LIDER.value,
+        )
+    ),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    """
+    Panel de Reposición y Anti-Duplicación en Tiempo Real al crear una compra:
+    - Normaliza la consulta y busca coincidencias canónicas en CatalogoArticulo.
+    - Devuelve Stock sano en ALM-01 Componentes (1.1.05.01), Stock en COMPONENTES_DANADOS (1.1.05.02)
+      y Déficit pendiente en Requisiciones de Compra (RQC).
+    """
+    from app.modelos_logistica import (
+        ComponenteDanado,
+        EstadoComponenteDanado,
+        StockComponentePonderado,
+        SubAlmacenGuaparo,
+    )
+    from app.modelos_repuestos_compra import (
+        EquipoRepuestoRequerido,
+        EstadoRepuestoRequerido,
+    )
+    from app.servicios.subalmacenes_servicio import obtener_almacen_guaparo
+
+    raw = (q or "").strip()
+    norm = " ".join(raw.upper().split())
+    sku_norm = normalizar_sku(raw) if raw else ""
+    if not norm:
+        return {
+            "consulta_normalizada": "",
+            "coincidencia_exacta": None,
+            "coincidencias": [],
+        }
+
+    tokens = [t for t in norm.replace("-", " ").split() if len(t) >= 2]
+    articulos_act = (
+        bd.query(CatalogoArticulo)
+        .filter(CatalogoArticulo.activo.is_(True))
+        .order_by(CatalogoArticulo.sku.asc())
+        .all()
+    )
+
+    puntuados: list[tuple[int, CatalogoArticulo]] = []
+    exacta: CatalogoArticulo | None = None
+    for art in articulos_act:
+        a_sku = (art.sku or "").strip().upper()
+        a_desc = " ".join((art.descripcion or "").upper().split())
+        if a_sku == sku_norm or a_desc == norm:
+            exacta = art
+            puntuados.append((100, art))
+            continue
+        score = 0
+        if sku_norm and sku_norm in a_sku:
+            score += 60
+        if norm in a_desc:
+            score += 50
+        if tokens:
+            hits = sum(1 for t in tokens if t in a_sku or t in a_desc)
+            if hits > 0:
+                score += int(40 * hits / len(tokens))
+        if score >= 25:
+            puntuados.append((score, art))
+
+    puntuados.sort(key=lambda x: (-x[0], x[1].sku))
+    top_arts = [art for _, art in puntuados[:8]]
+    skus_top = {(a.sku or "").strip().upper() for a in top_arts if a.sku}
+
+    alm = obtener_almacen_guaparo(bd)
+    stock_sano_map: dict[str, int] = {}
+    stock_danado_map: dict[str, int] = {}
+    req_rqc_map: dict[str, int] = {}
+
+    if skus_top:
+        if alm is not None:
+            for fila in (
+                bd.query(StockComponentePonderado)
+                .filter(
+                    StockComponentePonderado.sucursal_id == alm.id,
+                    StockComponentePonderado.sub_almacen == SubAlmacenGuaparo.COMPONENTES.value,
+                    func.upper(StockComponentePonderado.sku).in_(skus_top),
+                )
+                .all()
+            ):
+                k = (fila.sku or "").strip().upper()
+                stock_sano_map[k] = stock_sano_map.get(k, 0) + max(0, int(fila.cantidad or 0))
+
+        for dan in (
+            bd.query(ComponenteDanado)
+            .filter(
+                func.upper(ComponenteDanado.sku).in_(skus_top),
+                ComponenteDanado.estado.notin_(
+                    [
+                        EstadoComponenteDanado.DESECHO_MERMA.value,
+                        EstadoComponenteDanado.RESUELTO_PROVEEDOR.value,
+                    ]
+                ),
+            )
+            .all()
+        ):
+            k = (dan.sku or "").strip().upper()
+            stock_danado_map[k] = stock_danado_map.get(k, 0) + max(0, int(dan.cantidad or 0))
+
+        for req in (
+            bd.query(EquipoRepuestoRequerido)
+            .filter(
+                func.upper(EquipoRepuestoRequerido.sku_componente).in_(skus_top),
+                EquipoRepuestoRequerido.estado.in_(
+                    [
+                        EstadoRepuestoRequerido.PENDIENTE.value,
+                        EstadoRepuestoRequerido.EN_REQUISICION_COMPRA.value,
+                    ]
+                ),
+            )
+            .all()
+        ):
+            k = (req.sku_componente or "").strip().upper()
+            req_rqc_map[k] = req_rqc_map.get(k, 0) + max(0, int(req.cantidad or 1))
+
+    def _ser(art: CatalogoArticulo) -> dict[str, Any]:
+        k = (art.sku or "").strip().upper()
+        sano = stock_sano_map.get(k, 0)
+        dan = stock_danado_map.get(k, 0)
+        ped_rqc = req_rqc_map.get(k, 0)
+        return {
+            "id": art.id,
+            "sku": art.sku,
+            "descripcion": art.descripcion,
+            "tipo": art.tipo,
+            "categoria": art.categoria,
+            "stock_sano_guaparo": sano,
+            "stock_danado_guaparo": dan,
+            "requerido_rqc": ped_rqc,
+            "deficit_pendiente_rqc": max(0, ped_rqc - sano),
+        }
+
+    return {
+        "consulta_normalizada": norm,
+        "coincidencia_exacta": _ser(exacta) if exacta else None,
+        "coincidencias": [_ser(a) for a in top_arts],
+    }
 
 
 @enrutador.get("/api/logistica/ingresos")

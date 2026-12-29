@@ -117,7 +117,32 @@ export default function PaginaComprasIngresos() {
   const [observaciones, setObservaciones] = useState("");
   const [costoFleteUsd, setCostoFleteUsd] = useState("0");
   const [costoAduanaUsd, setCostoAduanaUsd] = useState("0");
+  const [metodoProrrateo, setMetodoProrrateo] = useState<"POR_UNIDAD" | "POR_VALOR_COSTO">("POR_UNIDAD");
   const [trackingGuia, setTrackingGuia] = useState("");
+  const [requisicionesRqc, setRequisicionesRqc] = useState<
+    { id: number; codigo: string; estado: string; total_unidades_a_comprar: number }[]
+  >([]);
+  const [requisicionCompraId, setRequisicionCompraId] = useState<string>("");
+  const [filaActivaIdx, setFilaActivaIdx] = useState<number>(0);
+  const [skuIntel, setSkuIntel] = useState<{
+    consulta_normalizada: string;
+    coincidencia_exacta: {
+      sku: string;
+      descripcion: string;
+      stock_sano_guaparo: number;
+      stock_danado_guaparo: number;
+      requerido_rqc: number;
+      deficit_pendiente_rqc: number;
+    } | null;
+    coincidencias: {
+      sku: string;
+      descripcion: string;
+      stock_sano_guaparo: number;
+      stock_danado_guaparo: number;
+      requerido_rqc: number;
+      deficit_pendiente_rqc: number;
+    }[];
+  } | null>(null);
   const [recibida, setRecibida] = useState(true);
   const [instrumentos, setInstrumentos] = useState<{ id: number; nombre: string; moneda: string }[]>([]);
   const [prestamosActivos, setPrestamosActivos] = useState<{ id: number; codigo: string; acreedor: string; saldo_capital_usd: number }[]>([]);
@@ -139,18 +164,22 @@ export default function PaginaComprasIngresos() {
     setCargando(true);
     setError(null);
     try {
-      const [respIng, respSuc, respCat, respInst, respPres] = await Promise.all([
+      const [respIng, respSuc, respCat, respInst, respPres, respRqc] = await Promise.all([
         solicitarApi<IngresoResumen[]>(`/api/logistica/ingresos?tipo_ingreso=${tab}`),
         solicitarApi<Sucursal[]>("/api/sucursales"),
         solicitarApi<CatalogoPaginado>("/api/catalogo?por_pagina=200"),
         solicitarApi<{ id: number; nombre: string; moneda: string }[]>("/api/finanzas/instrumentos").catch(() => []),
         solicitarApi<{ id: number; codigo: string; acreedor: string; saldo_capital_usd: number; estado?: string }[]>("/api/contabilidad/prestamos").catch(() => []),
+        solicitarApi<{ id: number; codigo: string; estado: string; total_unidades_a_comprar: number }[]>("/api/almacen/requisiciones-compra").catch(() => []),
       ]);
       setIngresos(respIng);
       setSucursales(respSuc);
       setCatalogo(respCat.elementos);
       setInstrumentos(respInst.filter(esInstrumentoLiquido));
       setPrestamosActivos(respPres.filter((p) => !p.estado || p.estado === "ACTIVO"));
+      setRequisicionesRqc(
+        (respRqc || []).filter((r) => r.estado !== "CERRADA" && r.estado !== "ANULADA")
+      );
       if (!almacenDestinoId && respSuc.length > 0) {
         setAlmacenDestinoId(String(respSuc[0].id));
       }
@@ -175,7 +204,29 @@ export default function PaginaComprasIngresos() {
     return m;
   }, [catalogo]);
 
-  // Cálculo en vivo del prorrateo internacional
+  // Panel de Reposición y Anti-duplicación en vivo para la fila activa
+  const consultaSkuActiva = useMemo(() => {
+    const f = items[filaActivaIdx];
+    if (!f) return "";
+    return (f.sku_manual && f.sku.trim() ? f.sku : f.descripcion || f.sku).trim();
+  }, [items, filaActivaIdx]);
+
+  useEffect(() => {
+    if (!mostrarForm || !consultaSkuActiva || consultaSkuActiva.length < 2) {
+      setSkuIntel(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void solicitarApi<typeof skuIntel>(
+        `/api/logistica/compras/sku-inteligencia?q=${encodeURIComponent(consultaSkuActiva)}`
+      )
+        .then((res) => setSkuIntel(res))
+        .catch(() => setSkuIntel(null));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [mostrarForm, consultaSkuActiva]);
+
+  // Cálculo en vivo del prorrateo de gastos adicionales (POR_UNIDAD o POR_VALOR_COSTO)
   const calculoProrrateo = useMemo(() => {
     const totalUnidades = items.reduce((acc, it) => {
       const cant = it.serial.trim() ? 1 : Math.max(0, parseInt(it.cantidad || "0", 10) || 0);
@@ -187,7 +238,7 @@ export default function PaginaComprasIngresos() {
       return acc + cant * costo;
     }, 0);
     const gastosImportacion =
-      tab === "COMPRA_INTERNACIONAL"
+      tab !== "CONSIGNACION"
         ? (parseFloat(costoFleteUsd || "0") || 0) +
           (parseFloat(costoAduanaUsd || "0") || 0)
         : 0;
@@ -313,7 +364,16 @@ export default function PaginaComprasIngresos() {
               }))
           : [];
 
-      const resp = await solicitarApi<{ codigo: string; total_unidades: number; estado?: string }>(
+      const resp = await solicitarApi<{
+        codigo: string;
+        total_unidades: number;
+        estado?: string;
+        requisicion_compra?: {
+          rqc_codigo: string;
+          rqc_estado: string;
+          requerimientos_recibidos: number;
+        } | null;
+      }>(
         "/api/logistica/ingresos",
         {
           method: "POST",
@@ -324,9 +384,14 @@ export default function PaginaComprasIngresos() {
             referencia_factura: referenciaFactura.trim(),
             observaciones: observaciones.trim(),
             costo_flete_usd:
-              tab === "COMPRA_INTERNACIONAL" ? parseNumero(costoFleteUsd) : 0,
+              tab !== "CONSIGNACION" ? parseNumero(costoFleteUsd) : 0,
             costo_aduana_otros_usd:
-              tab === "COMPRA_INTERNACIONAL" ? parseNumero(costoAduanaUsd) : 0,
+              tab !== "CONSIGNACION" ? parseNumero(costoAduanaUsd) : 0,
+            metodo_prorrateo: metodoProrrateo,
+            requisicion_compra_id:
+              tab !== "CONSIGNACION" && requisicionCompraId
+                ? Number(requisicionCompraId)
+                : null,
             tracking_guia: tab === "COMPRA_INTERNACIONAL" ? trackingGuia.trim() : "",
             recibida: tab === "CONSIGNACION" ? true : recibida,
             pagos_compra: pagosPayload,
@@ -334,14 +399,20 @@ export default function PaginaComprasIngresos() {
           }),
         }
       );
+      const rqcMsg = resp.requisicion_compra
+        ? ` · RQC ${resp.requisicion_compra.rqc_codigo} actualizada a ${resp.requisicion_compra.rqc_estado} (${resp.requisicion_compra.requerimientos_recibidos} repuesto(s) recibidos)`
+        : "";
       setExito(
-        `Ingreso ${resp.codigo} registrado correctamente (${resp.total_unidades} unidades${resp.estado === "EN_TRANSITO" ? " · En Tránsito 1.1.06" : ""}).`
+        `Ingreso ${resp.codigo} registrado correctamente (${resp.total_unidades} unidades${resp.estado === "EN_TRANSITO" ? " · En Tránsito 1.1.06" : ""}${rqcMsg}).`
       );
       setProveedorNombre("");
       setReferenciaFactura("");
       setObservaciones("");
       setCostoFleteUsd("0");
       setCostoAduanaUsd("0");
+      setMetodoProrrateo("POR_UNIDAD");
+      setRequisicionCompraId("");
+      setSkuIntel(null);
       setTrackingGuia("");
       setRecibida(true);
       setPagosCompra([]);
@@ -562,11 +633,19 @@ export default function PaginaComprasIngresos() {
             </div>
           </div>
 
-          {tab === "COMPRA_INTERNACIONAL" && (
-            <div className="grid grid-cols-1 gap-4 rounded-xl border border-sky-200 bg-sky-50/60 p-4 sm:grid-cols-3">
+          {tab !== "CONSIGNACION" && (
+            <div className="grid grid-cols-1 gap-4 rounded-xl border border-sky-200 bg-sky-50/60 p-4 sm:grid-cols-4">
+              <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-black uppercase tracking-wide text-[#001D3D]">
+                  Gastos Adicionales del Lote (Flete / Envío / Otros USD — Opcional) &amp; Vínculo RQC
+                </span>
+                <span className="text-[11px] text-slate-600">
+                  Si se deja en $0.00, no se aplica prorrateo.
+                </span>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#001D3D]">
-                  Costo Flete Internacional (USD)
+                  Flete / Envío (USD)
                 </label>
                 <input
                   type="number"
@@ -592,25 +671,115 @@ export default function PaginaComprasIngresos() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#001D3D]">
-                  Tracking / Guía Casillero
+                  Método de Prorrateo
                 </label>
-                <input
-                  type="text"
-                  value={trackingGuia}
-                  onChange={(e) => setTrackingGuia(e.target.value)}
-                  placeholder="Ej. 1Z999AA101234"
+                <select
+                  value={metodoProrrateo}
+                  onChange={(e) =>
+                    setMetodoProrrateo(e.target.value as "POR_UNIDAD" | "POR_VALOR_COSTO")
+                  }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                />
+                >
+                  <option value="POR_UNIDAD">Por Unidad (igual c/u)</option>
+                  <option value="POR_VALOR_COSTO">Por Valor de Costo (%)</option>
+                </select>
               </div>
-              <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 border-t border-sky-200 pt-2 text-xs text-[#001D3D]">
-                <span>
-                  Gastos a prorratear:{" "}
-                  <strong>{formatearUsd(calculoProrrateo.gastosImportacion)}</strong>{" "}
-                  entre <strong>{calculoProrrateo.totalUnidades}</strong> unidad(es)
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#001D3D]">
+                  Vincular a Requisición (RQC)
+                </label>
+                <select
+                  value={requisicionCompraId}
+                  onChange={(e) => setRequisicionCompraId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">— Sin vincular a RQC —</option>
+                  {requisicionesRqc.map((r) => (
+                    <option key={r.id} value={String(r.id)}>
+                      {r.codigo} ({r.estado} · {r.total_unidades_a_comprar} u.)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {tab === "COMPRA_INTERNACIONAL" && (
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-[#001D3D]">
+                    Tracking / Guía Casillero
+                  </label>
+                  <input
+                    type="text"
+                    value={trackingGuia}
+                    onChange={(e) => setTrackingGuia(e.target.value)}
+                    placeholder="Ej. 1Z999AA101234"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+              {calculoProrrateo.gastosImportacion > 0 && (
+                <div className="sm:col-span-4 flex flex-wrap items-center justify-between gap-2 border-t border-sky-200 pt-2 text-xs text-[#001D3D]">
+                  <span>
+                    Gastos a prorratear ({metodoProrrateo === "POR_VALOR_COSTO" ? "Por Valor" : "Por Unidad"}):{" "}
+                    <strong>{formatearUsd(calculoProrrateo.gastosImportacion)}</strong>{" "}
+                    entre <strong>{calculoProrrateo.totalUnidades}</strong> unidad(es)
+                  </span>
+                  <span className="rounded-lg bg-[#003566] px-3 py-1 font-bold text-white">
+                    Promedio: +{formatearUsd(calculoProrrateo.prorrateoUnitario)} / unidad
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Panel de Reposición y Anti-Duplicación de SKUs en Tiempo Real */}
+          {skuIntel && skuIntel.coincidencias.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-black text-amber-950 uppercase tracking-wide text-[11px]">
+                  Panel de Reposición &amp; Anti-Duplicación (Fila #{filaActivaIdx + 1})
                 </span>
-                <span className="rounded-lg bg-[#003566] px-3 py-1 font-bold text-white">
-                  Prorrateo automático: +{formatearUsd(calculoProrrateo.prorrateoUnitario)} / unidad
-                </span>
+                {skuIntel.coincidencia_exacta ? (
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                    SKU Canónico: {skuIntel.coincidencia_exacta.sku}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-950">
+                    Posible SKU existente en catálogo — evita duplicar
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {skuIntel.coincidencias.slice(0, 4).map((c) => (
+                  <div
+                    key={c.sku}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2"
+                  >
+                    <div>
+                      <div className="font-mono font-bold text-[#003566]">{c.sku}</div>
+                      <div className="text-[11px] text-slate-600">{c.descripcion}</div>
+                      <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                          ALM-01 Sanos: {c.stock_sano_guaparo}
+                        </span>
+                        <span className="rounded bg-red-100 px-1.5 py-0.5 text-red-800">
+                          Dañados: {c.stock_danado_guaparo}
+                        </span>
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">
+                          Déficit RQC: {c.deficit_pendiente_rqc}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        actualizarFila(filaActivaIdx, "sku", c.sku);
+                        actualizarFila(filaActivaIdx, "descripcion", c.descripcion);
+                      }}
+                      className="rounded-lg bg-[#003566] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#001D3D] cursor-pointer"
+                    >
+                      Usar SKU
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -650,7 +819,7 @@ export default function PaginaComprasIngresos() {
                     <th className="px-3 py-2 w-28">
                       {tab === "CONSIGNACION" ? "Costo Acordado $" : "Costo Unit. $"}
                     </th>
-                    {tab === "COMPRA_INTERNACIONAL" && (
+                    {tab !== "CONSIGNACION" && calculoProrrateo.gastosImportacion > 0 && (
                       <th className="px-3 py-2 w-28">Costo Final $</th>
                     )}
                     <th className="px-3 py-2 w-28">Precio Promo $</th>
@@ -660,11 +829,22 @@ export default function PaginaComprasIngresos() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {items.map((it, idx) => {
-                    const costoFinal =
-                      (parseFloat(it.costo_unitario_usd || "0") || 0) +
-                      calculoProrrateo.prorrateoUnitario;
+                    const cantLinea = it.serial.trim()
+                      ? 1
+                      : Math.max(1, parseInt(it.cantidad || "1", 10) || 1);
+                    const costoBase = parseFloat(it.costo_unitario_usd || "0") || 0;
+                    const prorrateoUnitLinea =
+                      calculoProrrateo.gastosImportacion > 0
+                        ? metodoProrrateo === "POR_VALOR_COSTO" &&
+                          calculoProrrateo.subtotalMercancia > 0
+                          ? (calculoProrrateo.gastosImportacion * (costoBase * cantLinea)) /
+                            calculoProrrateo.subtotalMercancia /
+                            cantLinea
+                          : calculoProrrateo.prorrateoUnitario
+                        : 0;
+                    const costoFinal = costoBase + prorrateoUnitLinea;
                     return (
-                      <tr key={idx}>
+                      <tr key={idx} onFocus={() => setFilaActivaIdx(idx)}>
                         <td className="p-2">
                           <input
                             value={it.descripcion}
@@ -720,7 +900,7 @@ export default function PaginaComprasIngresos() {
                             className="w-24 rounded-md border border-slate-300 px-2 py-1.5 text-xs"
                           />
                         </td>
-                        {tab === "COMPRA_INTERNACIONAL" && (
+                        {tab !== "CONSIGNACION" && calculoProrrateo.gastosImportacion > 0 && (
                           <td className="p-2 font-semibold text-[#003566]">
                             {formatearUsd(costoFinal)}
                           </td>
