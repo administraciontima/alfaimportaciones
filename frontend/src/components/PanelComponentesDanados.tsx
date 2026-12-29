@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   CheckCircle2,
+  Copy,
   PackageX,
   Plus,
   RefreshCw,
@@ -175,6 +176,46 @@ export default function PanelComponentesDanados({
 
   // Traslado a Almacén Guaparo Norte
   const [trasladandoId, setTrasladandoId] = useState<number | null>(null);
+  const [mensajeWhatsApp, setMensajeWhatsApp] = useState<string | null>(null);
+
+  const construirMensajeWhatsAppDanado = (
+    item: ComponenteDanadoItem,
+    origenSucursal?: string
+  ): string => {
+    const fechaStr = item.fecha_registro
+      ? item.fecha_registro.split("-").reverse().join("/")
+      : new Date().toLocaleDateString("es-VE");
+    const origenTxt = origenSucursal || item.sucursal_nombre || "Tienda";
+    const destinoTxt = "Almacén Guaparo Norte (ALM-01 — Componentes Dañados)";
+    const skuPart = item.sku ? ` (SKU: ${item.sku})` : "";
+    const refPart = [
+      item.documento_ref ? `Ref: ${item.documento_ref}` : "",
+      item.serial_equipo ? `Serial equipo: ${item.serial_equipo}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return [
+      "*REPORTE DE TRASLADO DE COMPONENTE DAÑADO*",
+      `• *Código de Registro:* ${item.codigo}`,
+      `• *Fecha:* ${fechaStr}`,
+      `• *Origen:* ${origenTxt}`,
+      `• *Destino:* ${destinoTxt}`,
+      `• *Componente:* ${item.cantidad}x ${item.descripcion}${skuPart}`,
+      refPart ? `• *Referencia:* ${refPart}` : null,
+      `• *Motivo:* ${item.motivo_falla || "Pieza defectuosa/dañada — enviada a revisión y cuarentena en almacén."}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  };
+
+  const copiarMensajeWhatsApp = async (texto: string) => {
+    try {
+      await navigator.clipboard.writeText(texto);
+      setExito("Aviso de traslado copiado al portapapeles para enviar por WhatsApp.");
+    } catch {
+      setMensajeWhatsApp(texto);
+    }
+  };
 
   // Modal Cambio de Componente Dañado en Tienda
   const [modalCambioTienda, setModalCambioTienda] = useState(false);
@@ -343,6 +384,7 @@ export default function PanelComponentesDanados({
     setError("");
     setExito("");
     try {
+      const origenPrevio = item.sucursal_nombre;
       const resp = await solicitarApi<ComponenteDanadoItem>(
         `/api/inventario/componentes-danados/${item.id}/trasladar`,
         {
@@ -350,7 +392,9 @@ export default function PanelComponentesDanados({
           body: JSON.stringify({ motivo: motivo.trim() }),
         }
       );
-      setExito(`Componente ${resp.codigo} trasladado a ${resp.sucursal_nombre}.`);
+      const aviso = construirMensajeWhatsAppDanado(resp, origenPrevio);
+      setMensajeWhatsApp(aviso);
+      setExito(`Componente ${resp.codigo} trasladado a ${resp.sucursal_nombre}. Aviso WhatsApp listo para copiar.`);
       await cargarDatos();
     } catch (err) {
       setError(
@@ -549,6 +593,36 @@ export default function PanelComponentesDanados({
           <span>{exito}</span>
         </div>
       )}
+      {mensajeWhatsApp && (
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-emerald-900">
+              Mensaje listo para reportar traslado por WhatsApp
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void copiarMensajeWhatsApp(mensajeWhatsApp)}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copiar Aviso WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={() => setMensajeWhatsApp(null)}
+                className="rounded-lg p-1 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                title="Cerrar"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <pre className="whitespace-pre-wrap rounded-lg border border-emerald-200 bg-white p-2.5 font-sans text-[11px] text-slate-800">
+            {mensajeWhatsApp}
+          </pre>
+        </div>
+      )}
 
       {/* Filtros */}
       <div className="grid grid-cols-1 gap-2 rounded-2xl border border-neutral-200 bg-white p-3 sm:grid-cols-4">
@@ -717,6 +791,19 @@ export default function PanelComponentesDanados({
                       {(puedeGestionarEstado || puedeEliminar) && (
                         <td className="px-3 py-2.5 text-right align-top whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const msg = construirMensajeWhatsAppDanado(item);
+                                setMensajeWhatsApp(msg);
+                                void copiarMensajeWhatsApp(msg);
+                              }}
+                              title="Copiar aviso de traslado para WhatsApp"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white cursor-pointer"
+                            >
+                              <Copy className="h-3 w-3" />
+                              WhatsApp
+                            </button>
                             {!item.sucursal_nombre.toLowerCase().includes("guaparo") && (
                               <button
                                 type="button"
