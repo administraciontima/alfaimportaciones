@@ -791,6 +791,7 @@ async def endpoint_confirmar_recepcion_masiva(
 
 
 @enrutador.patch("/api/equipos/{equipo_id}/regularizar-serial")
+@enrutador.patch("/api/equipos/{equipo_id}/asignar-serial-real")
 def endpoint_regularizar_serial(
     equipo_id: int,
     datos: RegularizarSerialEntrada,

@@ -126,6 +126,7 @@ export default function PaginaSubAlmacenesGuaparo() {
   const [buscar, setBuscar] = useState("");
   const [filtroModelo, setFiltroModelo] = useState("");
   const [filtroEstadoEq, setFiltroEstadoEq] = useState("");
+  const [soloPendientesSerializar, setSoloPendientesSerializar] = useState(false);
   const [seleccionadosIds, setSeleccionadosIds] = useState<number[]>([]);
   const [modalRepuestoLote, setModalRepuestoLote] = useState(false);
   const [almacenNombre, setAlmacenNombre] = useState("Almacén Guaparo Norte");
@@ -217,6 +218,7 @@ export default function PaginaSubAlmacenesGuaparo() {
     setSeleccionadosIds([]);
     setFiltroModelo("");
     setFiltroEstadoEq("");
+    setSoloPendientesSerializar(false);
     void cargarTodo();
   }, [cargarTodo, tabActiva]);
 
@@ -233,14 +235,20 @@ export default function PaginaSubAlmacenesGuaparo() {
     [equipos]
   );
 
+  const conteoPendientesSerializar = useMemo(
+    () => equipos.filter((eq) => Boolean(eq.serial_provisional)).length,
+    [equipos]
+  );
+
   const equiposFiltrados = useMemo(() => {
     return equipos.filter((eq) => {
       const modeloComp = `${eq.marca} ${eq.modelo}`.trim();
       if (filtroModelo && modeloComp !== filtroModelo) return false;
       if (filtroEstadoEq && eq.estado !== filtroEstadoEq) return false;
+      if (soloPendientesSerializar && !eq.serial_provisional) return false;
       return true;
     });
-  }, [equipos, filtroModelo, filtroEstadoEq]);
+  }, [equipos, filtroModelo, filtroEstadoEq, soloPendientesSerializar]);
 
   const toggleSeleccionEq = (id: number) => {
     setSeleccionadosIds((prev) =>
@@ -426,7 +434,7 @@ export default function PaginaSubAlmacenesGuaparo() {
     setError(null);
     try {
       const resp = await solicitarApi<{ serial_anterior: string; serial_real: string }>(
-        `/api/equipos/${eqRegularizar.id}/regularizar-serial`,
+        `/api/equipos/${eqRegularizar.id}/asignar-serial-real`,
         {
           method: "PATCH",
           body: JSON.stringify({
@@ -602,6 +610,18 @@ export default function PaginaSubAlmacenesGuaparo() {
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => setSoloPendientesSerializar((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                  soloPendientesSerializar
+                    ? "bg-amber-600 text-white border-amber-600"
+                    : "bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100"
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Pendientes de Serializar ({conteoPendientesSerializar})
+              </button>
             </>
           )}
           <span className="text-xs font-semibold text-slate-500">
@@ -829,7 +849,7 @@ export default function PaginaSubAlmacenesGuaparo() {
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer"
                             >
-                              <KeyRound className="w-3 h-3" /> Regularizar Serial Real
+                              <KeyRound className="w-3 h-3" /> Asignar Serial Real
                             </button>
                           )}
                           <button

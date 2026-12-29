@@ -18,6 +18,7 @@ import ModalCargaMasiva, {
   descargarPlantillaLogistica,
   type TipoCargaMasiva,
 } from "@/components/ModalCargaMasiva";
+import ModalCompraMixta3Secciones from "@/components/ModalCompraMixta3Secciones";
 import PanelRequisicionesRepuestos from "@/components/PanelRequisicionesRepuestos";
 import ModalEquiposCompra from "@/components/ModalEquiposCompra";
 import { ErrorApi, esInstrumentoLiquido, formatearUsd, solicitarApi } from "@/servicios/api";
@@ -107,6 +108,7 @@ export default function PaginaComprasIngresos() {
 
   // Modal carga masiva
   const [modalMasivoAbierto, setModalMasivoAbierto] = useState(false);
+  const [modalMixtaAbierto, setModalMixtaAbierto] = useState(false);
   const [compraEquiposModal, setCompraEquiposModal] = useState<IngresoResumen | null>(null);
 
   // Formulario nuevo ingreso manual
@@ -490,6 +492,14 @@ export default function PaginaComprasIngresos() {
           >
             <Plus className="h-4 w-4" />
             {mostrarForm ? "Ocultar Formulario" : `Nuevo ${infoTab.badge}`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalMixtaAbierto(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 shadow-xs cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Nueva Compra (3 Secciones / Mixta)
           </button>
         </div>
       </div>
@@ -1295,6 +1305,24 @@ export default function PaginaComprasIngresos() {
           alActualizarCompra={() => void cargarDatos()}
         />
       )}
+
+      {/* Modal Compra Mixta Unificada (3 Secciones) */}
+      <ModalCompraMixta3Secciones
+        abierto={modalMixtaAbierto}
+        alCerrar={() => setModalMixtaAbierto(false)}
+        sucursales={sucursales}
+        alCompletar={(resp) => {
+          setExito(
+            `Compra ${resp.numero_compra} (${resp.tipo_compra_detectado}) registrada por ${formatearUsd(
+              resp.total_general_usd
+            )}` +
+              (resp.seriales_provisionales.length > 0
+                ? ` · ${resp.seriales_provisionales.length} serial(es) provisional(es) PROV-CMP creados en ALM-01 Preparación.`
+                : ".")
+          );
+          void cargarDatos();
+        }}
+      />
 
       {/* Modal de Carga Masiva */}
       <ModalCargaMasiva

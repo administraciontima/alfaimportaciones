@@ -205,6 +205,11 @@ def evaluar_venta(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Equipo ID {it.equipo_id} no encontrado.",
                 )
+            if bool(getattr(equipo, "serial_provisional", False)):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"El equipo '{equipo.serial}' tiene serial provisional. Debe regularizarse con su serial real antes de facturarse en POS.",
+                )
             if validar_disponibilidad:
                 if equipo.estado != EstadoEquipo.LISTO.value:
                     raise HTTPException(

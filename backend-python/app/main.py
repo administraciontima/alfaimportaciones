@@ -966,6 +966,8 @@ from app.rutas import repuestos_compra
 app.include_router(repuestos_compra.enrutador)
 from app.rutas import alertas_auditoria
 app.include_router(alertas_auditoria.enrutador)
+from app.rutas import compras_mixtas
+app.include_router(compras_mixtas.enrutador)
 app.include_router(prenotas.enrutador)
 from app.rutas import cotizador_expansiones
 app.include_router(cotizador_expansiones.enrutador)
