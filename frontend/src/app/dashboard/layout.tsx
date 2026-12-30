@@ -602,6 +602,12 @@ export default function DisenoDashboard({
           visible: tieneMod("conciliacion_bancaria", esAdmin),
         },
         {
+          href: "/dashboard/nomina/comisiones",
+          etiqueta: "Comisiones Quincenales",
+          icono: <BarChart3 className="w-4 h-4 shrink-0" />,
+          visible: tieneMod("comisiones", esAdmin || esDirector),
+        },
+        {
           href: "/dashboard/finanzas/comisiones",
           etiqueta: esAdmin ? "Comisiones y Cierre" : "Mis Comisiones",
           icono: <BarChart3 className="w-4 h-4 shrink-0" />,

@@ -990,6 +990,8 @@ app.include_router(cashea_finanzas.enrutador)
 app.include_router(finanzas.enrutador_comisiones)
 from app.rutas import comisiones_servicio_tecnico
 app.include_router(comisiones_servicio_tecnico.enrutador)
+from app.rutas import comisiones_quincenales
+app.include_router(comisiones_quincenales.enrutador)
 app.include_router(tesoreria.enrutador)
 app.include_router(metodos_pago_pos.enrutador)
 app.include_router(direccion.enrutador)
