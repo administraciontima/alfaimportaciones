@@ -613,6 +613,17 @@ export default function DisenoDashboard({
           ),
         },
         {
+          href: "/dashboard/nomina/comisiones-servicio-tecnico",
+          etiqueta: "Comisiones Serv. Técnico",
+          icono: <Wrench className="w-4 h-4 shrink-0" />,
+          visible: tieneMod(
+            "comisiones",
+            esAdmin ||
+              esDirector ||
+              ["TECNICO", "ASESORA", "ENCARGADO_TIENDA", "LIDER", "LIDER_VENTAS"].includes(usuario.rol)
+          ),
+        },
+        {
           href: "/dashboard/cierre-diario",
           etiqueta: "Cierre de Caja",
           icono: <Receipt className="w-4 h-4 shrink-0" />,

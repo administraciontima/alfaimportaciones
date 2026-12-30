@@ -18,6 +18,7 @@ from app import modelos_operaciones as _modelos_operaciones  # noqa: F401
 from app import modelos_prenotas as _modelos_prenotas  # noqa: F401
 from app import modelos_repuestos_compra as _modelos_repuestos_compra  # noqa: F401
 from app import modelos_alertas_auditoria as _modelos_alertas_auditoria  # noqa: F401
+from app import modelos_comisiones_st as _modelos_comisiones_st  # noqa: F401
 from app import modelos_cotizador as _modelos_cotizador  # noqa: F401
 from app import modelos_taller as _modelos_taller  # noqa: F401
 from app.rutas import activos_fijos, admin_importacion, administracion, alertas, apertura, auditoria_inventario, auth_creator, autenticacion, cashea_finanzas, catalogo, cierre_diario, componentes_danados, contabilidad, direccion, finanzas, garantias, importaciones_trazabilidad, lider_ventas, logistica, logistica_avanzada, metodos_pago_pos, operaciones, operaciones_extendidas, operaciones_rapidas, prenotas, preparacion_masiva, recepcion_compras, recepcion_tecnica, recuperacion_clave, respaldo, subalmacenes, tabulador_precios, taller, tasas, tesoreria, transito, usuarios, ventas, ventas_vivo, vueltos
@@ -977,6 +978,8 @@ app.include_router(ventas.enrutador)
 app.include_router(finanzas.enrutador)
 app.include_router(cashea_finanzas.enrutador)
 app.include_router(finanzas.enrutador_comisiones)
+from app.rutas import comisiones_servicio_tecnico
+app.include_router(comisiones_servicio_tecnico.enrutador)
 app.include_router(tesoreria.enrutador)
 app.include_router(metodos_pago_pos.enrutador)
 app.include_router(direccion.enrutador)
