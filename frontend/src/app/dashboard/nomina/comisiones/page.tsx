@@ -89,6 +89,9 @@ interface RespuestaTecnicos {
   fecha_desde: string;
   fecha_hasta: string;
   nota_regla_promo: string;
+  tarifa_preparacion_usd?: number;
+  equipos_con_tarifa_cero?: number;
+  advertencias?: string[];
   resumen: {
     total_a_pagar_usd: number;
     subtotal_servicio_tecnico_usd: number;
@@ -165,6 +168,8 @@ export default function PaginaComisionesQuincenalesUnificadas() {
   const [expandidos, setExpandidos] = useState<Record<number, boolean>>({});
   const [cargando, setCargando] = useState(true);
   const [descargando, setDescargando] = useState(false);
+  const [tarifaPrepInput, setTarifaPrepInput] = useState("1.00");
+  const [guardandoTarifa, setGuardandoTarifa] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
 
@@ -214,6 +219,9 @@ export default function PaginaComisionesQuincenalesUnificadas() {
           `/api/comisiones/quincenal/tecnicos?${params.toString()}`
         );
         setRepTecnicos(res);
+        if (typeof res.tarifa_preparacion_usd === "number") {
+          setTarifaPrepInput(res.tarifa_preparacion_usd.toFixed(2));
+        }
       }
     } catch (err) {
       setError(
@@ -258,6 +266,33 @@ export default function PaginaComisionesQuincenalesUnificadas() {
     }
     return mapa;
   }, [tab, repAsesores, repTecnicos]);
+
+  const guardarTarifaPreparacion = async () => {
+    const val = Number(tarifaPrepInput);
+    if (Number.isNaN(val) || val < 0) {
+      setError("Ingresa una tarifa por preparación válida (>= 0).");
+      return;
+    }
+    setGuardandoTarifa(true);
+    setError(null);
+    setExito(null);
+    try {
+      await solicitarApi("/api/comisiones/quincenal/tarifa-preparacion", {
+        method: "PUT",
+        body: JSON.stringify({ tarifa_preparacion_usd: val }),
+      });
+      setExito(`Tarifa por preparación actualizada a ${formatearUsd(val)}.`);
+      await cargarDatos();
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo actualizar la tarifa por preparación."
+      );
+    } finally {
+      setGuardandoTarifa(false);
+    }
+  };
 
   const descargarExcel = async () => {
     setDescargando(true);
@@ -618,7 +653,50 @@ export default function PaginaComisionesQuincenalesUnificadas() {
       )}
 
       {tab === "TECNICOS" && repTecnicos && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <>
+          {esAdminODirector && (
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600">
+                <span className="font-bold text-[#000814]">
+                  Tarifa por Preparación de Equipo (USD):
+                </span>{" "}
+                se aplica a cada laptop finalizada a Producto Terminado sin tarifa fija previa.
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  value={tarifaPrepInput}
+                  onChange={(e) => setTarifaPrepInput(e.target.value)}
+                  className="w-24 px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold text-right bg-white"
+                />
+                <button
+                  type="button"
+                  disabled={guardandoTarifa}
+                  onClick={() => void guardarTarifaPreparacion()}
+                  className="px-3 py-1.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                >
+                  {guardandoTarifa ? "Guardando..." : "Guardar Tarifa"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {repTecnicos.advertencias && repTecnicos.advertencias.length > 0 && (
+            <div className="flex items-start gap-2.5 p-4 rounded-xl bg-amber-50 border border-amber-300 text-sm text-amber-900">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <div className="space-y-1">
+                {repTecnicos.advertencias.map((adv, idx) => (
+                  <p key={idx} className="font-semibold text-xs">
+                    {adv}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-gradient-to-br from-[#003566] to-[#001D3D] p-5 rounded-2xl text-white">
             <p className="text-xs font-bold uppercase text-sky-200">
               Total a Pagar Técnicos
@@ -651,7 +729,8 @@ export default function PaginaComisionesQuincenalesUnificadas() {
               {formatearUsd(repTecnicos.resumen.subtotal_ventas_usd)}
             </p>
           </div>
-        </div>
+          </div>
+        </>
       )}
 
       {/* Tabla Consolidada */}

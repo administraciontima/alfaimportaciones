@@ -33,8 +33,11 @@ from app.modelos_logistica import (
 )
 from app.modelos_taller import (
     EstadoRequisicionRepuesto,
+    Preparacion,
     PrioridadRequisicion,
     RequisicionRepuesto,
+    ResultadoPreparacion,
+    TipoPreparacion,
 )
 from app.rutas.logistica import calcular_stock_componente
 from app.rutas.tasas import obtener_fecha_hoy
@@ -1123,6 +1126,45 @@ async def confirmar_carga_masiva_preparacion(
                     usuario_id=usuario_actual.id,
                 )
             )
+            if estado_destino == EstadoEquipo.LISTO.value:
+                from app.modelos_finanzas import ConfiguracionAlertas
+
+                tec_txt = (fila.get("tecnico") or "").strip().lower()
+                tec_obj = None
+                if tec_txt:
+                    for u_cand in bd.query(Usuario).all():
+                        nom_u = (u_cand.nombre or "").strip().lower()
+                        if nom_u == tec_txt or tec_txt in nom_u or nom_u in tec_txt:
+                            tec_obj = u_cand
+                            break
+                tec_id_prep = tec_obj.id if tec_obj is not None else usuario_actual.id
+                cfg_al = bd.query(ConfiguracionAlertas).first()
+                tarifa_p = (
+                    Decimal(str(cfg_al.tarifa_preparacion_usd))
+                    if cfg_al is not None and getattr(cfg_al, "tarifa_preparacion_usd", None) is not None
+                    else Decimal("1.00")
+                )
+                fecha_prep = obtener_fecha_hoy()
+                ya_prep = (
+                    bd.query(Preparacion.id)
+                    .filter(
+                        Preparacion.equipo_id == eq.id,
+                        Preparacion.resultado == ResultadoPreparacion.LISTO.value,
+                    )
+                    .first()
+                )
+                if ya_prep is None:
+                    bd.add(
+                        Preparacion(
+                            equipo_id=eq.id,
+                            tecnico_id=tec_id_prep,
+                            fecha=fecha_prep,
+                            tipo=TipoPreparacion.ESTANDAR.value,
+                            pago_tecnico_usd=tarifa_p,
+                            resultado=ResultadoPreparacion.LISTO.value,
+                            nota=obs_hist[:300],
+                        )
+                    )
             equipos_actualizados += 1
             equipos_actualizados_ids.append(eq.id)
 

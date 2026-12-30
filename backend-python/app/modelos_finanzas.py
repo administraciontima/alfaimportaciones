@@ -489,6 +489,7 @@ class ConfiguracionAlertas(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     stock_minimo_global: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
     dias_alerta_cxp: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    tarifa_preparacion_usd: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("1.00"), nullable=False)
     actualizado_por: Mapped[str] = mapped_column(String(150), default="", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

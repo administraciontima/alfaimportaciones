@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import calendar
 import io
+import re
+import unicodedata
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from openpyxl import Workbook
@@ -18,6 +21,7 @@ from app.base_datos import obtener_bd
 from app.modelos import RolUsuario, Sucursal, TasaDiaria, TipoArticulo, Usuario
 from app.modelos_comisiones_st import PagoComisionServicioTecnico
 from app.modelos_finanzas import (
+    ConfiguracionAlertas,
     EstadoComision,
     EstadoVenta,
     EstadoVerificacionPago,
@@ -30,6 +34,7 @@ from app.modelos_finanzas import (
     Venta,
     VentaDetalle,
 )
+from app.modelos_logistica import HistorialEstadoEquipo
 from app.modelos_taller import (
     CasoPostventa,
     EstadoCasoPostventa,
@@ -83,6 +88,52 @@ def _porcentaje_venta_tecnico(usuario: Usuario) -> Decimal:
     if pct_pas > Decimal("0"):
         return pct_pas.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return Decimal("2.00")
+
+
+def _normalizar_texto_nombre(texto: str) -> str:
+    s = unicodedata.normalize("NFKD", (texto or "").strip().lower())
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
+def _obtener_tarifa_preparacion_usd(bd: Session) -> Decimal:
+    cfg = bd.query(ConfiguracionAlertas).first()
+    if cfg is not None and getattr(cfg, "tarifa_preparacion_usd", None) is not None:
+        return Decimal(str(cfg.tarifa_preparacion_usd)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return Decimal("1.00")
+
+
+def _extraer_nombre_tecnico_nota(nota: str) -> str:
+    if not nota:
+        return ""
+    m1 = re.search(r"t[eé]cnico:\s*([^·|\n]+)", nota, flags=re.IGNORECASE)
+    if m1:
+        return m1.group(1).strip()
+    m2 = re.search(r"preparaci[oó]n\s+finalizada\s+por\s+([^:·|\n]+)", nota, flags=re.IGNORECASE)
+    if m2:
+        return m2.group(1).strip()
+    return ""
+
+
+def _resolver_usuario_por_nombre(nombre_raw: str, usuarios_map: dict[int, Usuario]) -> Usuario | None:
+    clave = _normalizar_texto_nombre(nombre_raw)
+    if not clave:
+        return None
+    # 1. Coincidencia exacta
+    for u in usuarios_map.values():
+        if _normalizar_texto_nombre(u.nombre) == clave:
+            return u
+    # 2. Coincidencia parcial priorizando rol TECNICO
+    candidatos = sorted(
+        usuarios_map.values(),
+        key=lambda u: (0 if u.rol == RolUsuario.TECNICO.value else 1, 0 if u.activo else 1, u.id),
+    )
+    for u in candidatos:
+        nom_u = _normalizar_texto_nombre(u.nombre)
+        if not nom_u:
+            continue
+        if clave in nom_u or nom_u in clave:
+            return u
+    return None
 
 
 def _recolectar_asesores(
@@ -415,6 +466,8 @@ def _recolectar_tecnicos(
         .all()
     }
     recargo_vigente = _obtener_recargo_vigente_pct(bd)
+    tarifa_prep_vigente = _obtener_tarifa_preparacion_usd(bd)
+    equipos_tarifa_cero = 0
 
     detalle: list[dict[str, Any]] = []
 
@@ -432,6 +485,7 @@ def _recolectar_tecnicos(
         pct: Decimal,
         comision_fija: Decimal | None = None,
         es_ref: bool = False,
+        permitir_cero: bool = False,
     ) -> None:
         if emp_id not in usuarios_map:
             return
@@ -448,7 +502,7 @@ def _recolectar_tecnicos(
             comision = (base_promo * pct / Decimal("100")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
-        if comision <= Decimal("0.00"):
+        if comision <= Decimal("0.00") and not permitir_cero:
             return
 
         pago_prev = pagos_map.get((origen_tipo, origen_id, emp_id, "TECNICO"))
@@ -657,6 +711,7 @@ def _recolectar_tecnicos(
         .order_by(Preparacion.fecha.desc(), Preparacion.id.desc())
         .all()
     )
+    equipos_cubiertos_prep: set[int] = set()
     for p in preps:
         eq = p.equipo
         if eq is not None:
@@ -664,9 +719,8 @@ def _recolectar_tecnicos(
             sub_eq = (getattr(eq, "sub_almacen", "") or "").upper()
             if est_eq in ESTADOS_EQUIPO_EXCLUIDOS_PREP or sub_eq in SUBALMACENES_EXCLUIDOS_PREP:
                 continue
+            equipos_cubiertos_prep.add(eq.id)
         pago_prep = Decimal(str(p.pago_tecnico_usd or 0))
-        if pago_prep <= Decimal("0.00"):
-            continue
         serial_txt = eq.serial if eq else f"PREP-{p.id}"
         modelo_txt = eq.modelo if eq else f"Preparación {p.tipo}"
         suc_eq = getattr(eq, "ubicacion_id", None) if eq else None
@@ -683,6 +737,58 @@ def _recolectar_tecnicos(
             base_promo=pago_prep,
             pct=Decimal("100.00"),
             comision_fija=pago_prep,
+            permitir_cero=True,
+        )
+
+    # 2B. Respaldo histórico desde historial_estados_equipo (carga masiva 28 columnas) para equipos sin fila en preparaciones
+    tz_ve = ZoneInfo("America/Caracas")
+    hist_listo = (
+        bd.query(HistorialEstadoEquipo)
+        .options(joinedload(HistorialEstadoEquipo.equipo))
+        .filter(HistorialEstadoEquipo.estado_nuevo == "LISTO")
+        .order_by(HistorialEstadoEquipo.fecha.desc(), HistorialEstadoEquipo.id.desc())
+        .all()
+    )
+    for h in hist_listo:
+        eq = h.equipo
+        if eq is None or eq.id in equipos_cubiertos_prep:
+            continue
+        est_eq = (getattr(eq, "estado", "") or "").upper()
+        sub_eq = (getattr(eq, "sub_almacen", "") or "").upper()
+        if est_eq in ESTADOS_EQUIPO_EXCLUIDOS_PREP or sub_eq in SUBALMACENES_EXCLUIDOS_PREP:
+            continue
+        dt_h = h.fecha
+        if dt_h is None:
+            continue
+        if isinstance(dt_h, datetime):
+            f_h = dt_h.astimezone(tz_ve).date() if dt_h.tzinfo else dt_h.date()
+        else:
+            f_h = dt_h
+        if f_h < fecha_desde or f_h > fecha_hasta:
+            continue
+
+        nom_tec = _extraer_nombre_tecnico_nota(h.nota_tecnica or "")
+        u_res = _resolver_usuario_por_nombre(nom_tec, usuarios_map)
+        emp_id_h = u_res.id if u_res is not None else h.usuario_id
+        if emp_id_h is None:
+            continue
+
+        equipos_cubiertos_prep.add(eq.id)
+        pago_h = tarifa_prep_vigente
+        _add(
+            origen_tipo="HIST_PREPARACION",
+            origen_id=h.id,
+            tipo_op="PREPARACION",
+            fecha_op=f_h,
+            codigo_doc=eq.serial or f"HIST-{h.id}",
+            cliente_equipo=f"{eq.modelo or 'Equipo'} (Carga Masiva)"[:160],
+            suc_id=getattr(eq, "ubicacion_id", None),
+            emp_id=emp_id_h,
+            monto_cobrado=pago_h,
+            base_promo=pago_h,
+            pct=Decimal("100.00"),
+            comision_fija=pago_h,
+            permitir_cero=True,
         )
 
     # 3. Ventas cerradas por un técnico (donde asesor_id es técnico) -> Precio Promo
@@ -812,12 +918,24 @@ def _recolectar_tecnicos(
     tot_pr = sum((Decimal(str(x["comision_preparacion_usd"])) for x in por_tecnico), Decimal("0.00"))
     tot_vt = sum((Decimal(str(x["comision_ventas_usd"])) for x in por_tecnico), Decimal("0.00"))
 
+    equipos_tarifa_cero = sum(
+        1 for d in detalle if d["tipo"] == "PREPARACION" and float(d["comision_usd"]) <= 0.0
+    )
+    advertencias: list[str] = []
+    if equipos_tarifa_cero > 0:
+        advertencias.append(
+            f"Hay {equipos_tarifa_cero} equipo(s) preparado(s) con tarifa de comisión en $0.00. Configura la tarifa por preparación arriba."
+        )
+
     return {
         "tipo": "TECNICOS",
         "fecha_desde": fecha_desde.isoformat(),
         "fecha_hasta": fecha_hasta.isoformat(),
         "estado_pago": estado_pago_filtro,
         "nota_regla_promo": NOTA_REGLA_PROMO,
+        "tarifa_preparacion_usd": float(tarifa_prep_vigente),
+        "equipos_con_tarifa_cero": equipos_tarifa_cero,
+        "advertencias": advertencias,
         "resumen": {
             "total_a_pagar_usd": redondear_usd(tot_st + tot_pr + tot_vt),
             "subtotal_servicio_tecnico_usd": redondear_usd(tot_st),
@@ -1087,6 +1205,49 @@ def _generar_excel_unificado(datos: dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+class TarifaPreparacionEntrada(BaseModel):
+    tarifa_preparacion_usd: Decimal = Field(..., ge=Decimal("0.00"), le=Decimal("500.00"))
+
+
+@enrutador.get("/tarifa-preparacion")
+def obtener_tarifa_preparacion(
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    _exigir_gestion(usuario_actual)
+    return {"tarifa_preparacion_usd": float(_obtener_tarifa_preparacion_usd(bd))}
+
+
+@enrutador.put("/tarifa-preparacion")
+def actualizar_tarifa_preparacion(
+    datos: TarifaPreparacionEntrada,
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    if usuario_actual.rol not in ROLES_LIQUIDACION_ST:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo Administración o Dirección pueden modificar la tarifa por preparación.",
+        )
+    cfg = bd.query(ConfiguracionAlertas).first()
+    if cfg is None:
+        cfg = ConfiguracionAlertas(
+            stock_minimo_global=2,
+            dias_alerta_cxp=5,
+            tarifa_preparacion_usd=datos.tarifa_preparacion_usd,
+            actualizado_por=usuario_actual.nombre,
+        )
+        bd.add(cfg)
+    else:
+        cfg.tarifa_preparacion_usd = datos.tarifa_preparacion_usd
+        cfg.actualizado_por = usuario_actual.nombre
+    bd.commit()
+    return {
+        "tarifa_preparacion_usd": float(datos.tarifa_preparacion_usd),
+        "actualizado_por": usuario_actual.nombre,
+    }
 
 
 @enrutador.get("/exportar-excel")

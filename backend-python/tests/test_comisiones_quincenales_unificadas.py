@@ -333,3 +333,101 @@ def test_comisiones_quincenales_unificadas_asesores_y_tecnicos() -> None:
             headers=hdr,
         )
         assert r_dup.status_code == 409, r_dup.text
+
+
+def test_respaldo_historial_estados_y_advertencia_tarifa_cero() -> None:
+    """
+    Verifica que:
+    1. Preparaciones registradas solo en historial_estados_equipo (carga masiva) se capturan por nombre en nota_tecnica
+       incluso si el equipo ya fue VENDIDO.
+    2. Si la tarifa por preparación está en $0.00, NO se ocultan silenciosamente y se devuelve advertencia visible.
+    """
+    from datetime import datetime, timezone
+    from app.modelos_logistica import HistorialEstadoEquipo
+
+    suf = uuid.uuid4().hex[:6].upper()
+    f_ini = date(2026, 8, 1)
+    f_fin = date(2026, 8, 15)
+
+    with TestClient(app) as client:
+        hdr = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+
+        bd = SesionLocal()
+        try:
+            suc = bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+            assert suc is not None
+            dir_u = bd.query(Usuario).filter(Usuario.rol == RolUsuario.DIRECCION.value).first()
+            assert dir_u is not None
+
+            andrew = Usuario(
+                nombre=f"Andrew {suf}",
+                correo=None,
+                clave_hash="",
+                rol=RolUsuario.TECNICO.value,
+                sucursal_id=suc.id,
+                activo=True,
+            )
+            bd.add(andrew)
+            bd.flush()
+
+            eq_vendido = Equipo(
+                serial=f"SN-HIST-{suf}",
+                marca="Lenovo",
+                modelo="ThinkPad Yoga 370",
+                ubicacion_id=suc.id,
+                estado=EstadoEquipo.VENDIDO.value,
+                sub_almacen="PRODUCTO_TERMINADO",
+                costo_compra_usd=Decimal("100.00"),
+            )
+            bd.add(eq_vendido)
+            bd.flush()
+
+            bd.add(
+                HistorialEstadoEquipo(
+                    equipo_id=eq_vendido.id,
+                    usuario_id=dir_u.id,
+                    estado_anterior="POR_PREPARAR",
+                    estado_nuevo="LISTO",
+                    nota_tecnica=f"Carga masiva (lote.xlsx) · Técnico: Andrew {suf}",
+                    fecha=datetime(2026, 8, 10, 15, 0, tzinfo=timezone.utc),
+                )
+            )
+            andrew_id = andrew.id
+            bd.commit()
+        finally:
+            bd.close()
+
+        # Configurar tarifa en $0.00 -> debe mostrar el equipo Y advertencia visible (no ocultar)
+        r_t0 = client.put(
+            "/api/comisiones/quincenal/tarifa-preparacion",
+            json={"tarifa_preparacion_usd": 0.0},
+            headers=hdr,
+        )
+        assert r_t0.status_code == 200, r_t0.text
+
+        r_rep0 = client.get(
+            f"/api/comisiones/quincenal/tecnicos?fecha_desde={f_ini}&fecha_hasta={f_fin}&tecnico_id={andrew_id}",
+            headers=hdr,
+        )
+        assert r_rep0.status_code == 200, r_rep0.text
+        d0 = r_rep0.json()
+        assert len(d0["por_tecnico"]) == 1
+        assert d0["equipos_con_tarifa_cero"] == 1
+        assert len(d0["advertencias"]) >= 1
+
+        # Restaurar tarifa en $1.00 -> suma $1.00 correctamente y sin advertencias
+        r_t1 = client.put(
+            "/api/comisiones/quincenal/tarifa-preparacion",
+            json={"tarifa_preparacion_usd": 1.0},
+            headers=hdr,
+        )
+        assert r_t1.status_code == 200, r_t1.text
+
+        r_rep1 = client.get(
+            f"/api/comisiones/quincenal/tecnicos?fecha_desde={f_ini}&fecha_hasta={f_fin}&tecnico_id={andrew_id}",
+            headers=hdr,
+        )
+        assert r_rep1.status_code == 200, r_rep1.text
+        d1 = r_rep1.json()
+        assert d1["por_tecnico"][0]["comision_preparacion_usd"] == 1.0
+        assert d1["equipos_con_tarifa_cero"] == 0
