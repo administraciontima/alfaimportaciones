@@ -770,6 +770,7 @@ def simular_venta(
 def listar_ventas(
     sucursal_id: int | None = Query(default=None),
     estado: EstadoVenta | None = Query(default=None),
+    limite: int = Query(default=2000, ge=1, le=5000),
     usuario_actual: Usuario = Depends(obtener_usuario_actual),
     bd: Session = Depends(obtener_bd),
 ) -> list[dict[str, Any]]:
@@ -791,7 +792,7 @@ def listar_ventas(
     if estado is not None:
         consulta = consulta.filter(Venta.estado == estado.value)
 
-    ventas = consulta.order_by(Venta.id.desc()).limit(100).all()
+    ventas = consulta.order_by(Venta.id.desc()).limit(limite).all()
     return [serializar_venta(v, incluir_costos) for v in ventas]
 
 

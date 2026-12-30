@@ -252,7 +252,7 @@ def listar_garantias(
                 OrdenRecepcionTecnica.numero_nota_venta.ilike(patron),
             )
         )
-    ordenes = consulta.order_by(OrdenRecepcionTecnica.id.desc()).limit(250).all()
+    ordenes = consulta.order_by(OrdenRecepcionTecnica.id.desc()).limit(2000).all()
     return [_enriquecer_garantia(o, es_tecnico=es_tecnico) for o in ordenes]
 
 
