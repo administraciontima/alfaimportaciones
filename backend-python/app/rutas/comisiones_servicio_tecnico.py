@@ -66,6 +66,23 @@ ROLES_LIQUIDACION_ST = {
 
 PORCENTAJE_TECNICO_ST = Decimal("50.00")
 PORCENTAJE_ASESOR_ST_DEFAULT = Decimal("5.00")
+NOTA_REGLA_PROMO = "Todas las comisiones de ventas y servicio técnico se liquidan sobre Precio Promo."
+
+
+def _obtener_recargo_vigente_pct(bd: Session) -> Decimal:
+    tasa = bd.query(TasaDiaria).order_by(TasaDiaria.fecha.desc()).first()
+    if tasa is not None:
+        rec = getattr(tasa, "recargo_porcentaje", None)
+        if rec is not None and Decimal(str(rec)) > Decimal("0"):
+            return Decimal(str(rec))
+    return Decimal("15.00")
+
+
+def _revertir_regular_a_promo(monto_regular: Decimal, recargo_pct: Decimal) -> Decimal:
+    if monto_regular <= Decimal("0.00"):
+        return Decimal("0.00")
+    factor = Decimal("1.00") + (max(Decimal("0.00"), recargo_pct) / Decimal("100.00"))
+    return (monto_regular / factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _rango_quincena_actual(hoy: date) -> tuple[date, date]:
@@ -136,6 +153,7 @@ def _recolectar_lineas_comision_st(
         (p.origen_tipo, p.origen_id, p.empleado_id, p.rol_comision): p
         for p in bd.query(PagoComisionServicioTecnico).all()
     }
+    recargo_vigente_pct = _obtener_recargo_vigente_pct(bd)
 
     lineas_crudas: list[dict[str, Any]] = []
 
@@ -149,16 +167,17 @@ def _recolectar_lineas_comision_st(
         suc_id: int | None,
         emp_id: int | None,
         rol_com: str,
-        monto_servicio_usd: Decimal,
+        monto_cobrado_cliente_usd: Decimal,
         costo_repuestos_usd: Decimal,
-        base_neta_usd: Decimal,
+        base_precio_promo_usd: Decimal,
         porcentaje: Decimal,
+        es_promo_referencial: bool = False,
     ) -> None:
         if emp_id is None or emp_id not in usuarios_map:
             return
-        if base_neta_usd <= Decimal("0.00") or porcentaje <= Decimal("0.00"):
+        if base_precio_promo_usd <= Decimal("0.00") or porcentaje <= Decimal("0.00"):
             return
-        comision = (base_neta_usd * porcentaje / Decimal("100")).quantize(
+        comision = (base_precio_promo_usd * porcentaje / Decimal("100")).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         if comision <= Decimal("0.00"):
@@ -182,6 +201,8 @@ def _recolectar_lineas_comision_st(
             if suc_id is not None
             else (emp.sucursal.nombre if emp.sucursal else "Sin sucursal")
         )
+        promo_red = redondear_usd(base_precio_promo_usd)
+        cobrado_red = redondear_usd(monto_cobrado_cliente_usd)
         lineas_crudas.append(
             {
                 "origen_tipo": origen_tipo,
@@ -195,9 +216,12 @@ def _recolectar_lineas_comision_st(
                 "empleado_id": emp_id,
                 "empleado_nombre": emp.nombre,
                 "rol": rol_com,
-                "monto_servicio_usd": redondear_usd(monto_servicio_usd),
+                "monto_cobrado_cliente_usd": cobrado_red,
+                "monto_servicio_usd": cobrado_red,
                 "costo_repuestos_usd": redondear_usd(costo_repuestos_usd),
-                "base_neta_usd": redondear_usd(base_neta_usd),
+                "base_precio_promo_usd": promo_red,
+                "base_neta_usd": promo_red,
+                "es_promo_referencial": es_promo_referencial,
                 "porcentaje": float(porcentaje),
                 "comision_usd": redondear_usd(comision),
                 "estado_pago": estado_pago,
@@ -223,26 +247,47 @@ def _recolectar_lineas_comision_st(
         .all()
     )
     for v in ventas_st:
-        monto_serv = Decimal("0.00")
+        monto_promo_serv = Decimal("0.00")
+        monto_cobrado_serv = Decimal("0.00")
         costo_rep = Decimal("0.00")
         descs_serv: list[str] = []
         for det in v.detalles:
             es_serv = det.articulo is not None and det.articulo.tipo == TipoArticulo.SERVICIO.value
             if es_serv:
-                sub = (det.precio_promo_usd * Decimal(det.cantidad)).quantize(
+                sub_promo = (Decimal(str(det.precio_promo_usd or 0)) * Decimal(det.cantidad)).quantize(
                     Decimal("0.01"), rounding=ROUND_HALF_UP
                 )
-                monto_serv += sub
+                precio_cob_unit = (
+                    det.precio_pactado_usd
+                    if det.precio_pactado_usd is not None and det.precio_pactado_usd > 0
+                    else (
+                        det.precio_regular_usd
+                        if det.precio_regular_usd is not None and det.precio_regular_usd > 0
+                        else det.precio_promo_usd
+                    )
+                )
+                sub_cob = (Decimal(str(precio_cob_unit or 0)) * Decimal(det.cantidad)).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                monto_promo_serv += sub_promo
+                monto_cobrado_serv += sub_cob
                 descs_serv.append(det.descripcion_servicio or det.descripcion or "Servicio Técnico")
             else:
                 costo_rep += Decimal(str(getattr(det, "costo_total_snapshot_usd", 0) or 0)).quantize(
                     Decimal("0.01"), rounding=ROUND_HALF_UP
                 )
 
-        if monto_serv <= Decimal("0.00"):
+        es_ref_vta = False
+        if monto_promo_serv <= Decimal("0.00") and monto_cobrado_serv > Decimal("0.00"):
+            rec_vta = Decimal(str(getattr(v, "recargo_porcentaje_snapshot", 0) or 0))
+            monto_promo_serv = _revertir_regular_a_promo(
+                monto_cobrado_serv, rec_vta if rec_vta > 0 else recargo_vigente_pct
+            )
+            es_ref_vta = True
+
+        if monto_promo_serv <= Decimal("0.00"):
             continue
 
-        base_neta = monto_serv
         cliente_nom = v.cliente.nombre if v.cliente else "Cliente General"
         equipo_desc = " | ".join(descs_serv)[:160]
         origen_vta = getattr(v, "origen_venta", OrigenVenta.PASILLO.value) or OrigenVenta.PASILLO.value
@@ -258,10 +303,11 @@ def _recolectar_lineas_comision_st(
                 suc_id=v.sucursal_id,
                 emp_id=v.tecnico_id,
                 rol_com="TECNICO",
-                monto_servicio_usd=monto_serv,
+                monto_cobrado_cliente_usd=monto_cobrado_serv,
                 costo_repuestos_usd=costo_rep,
-                base_neta_usd=base_neta,
+                base_precio_promo_usd=monto_promo_serv,
                 porcentaje=PORCENTAJE_TECNICO_ST,
+                es_promo_referencial=es_ref_vta,
             )
 
         if v.asesor_id is not None:
@@ -277,10 +323,11 @@ def _recolectar_lineas_comision_st(
                 suc_id=v.sucursal_id,
                 emp_id=v.asesor_id,
                 rol_com="ASESOR",
-                monto_servicio_usd=monto_serv,
+                monto_cobrado_cliente_usd=monto_cobrado_serv,
                 costo_repuestos_usd=costo_rep,
-                base_neta_usd=base_neta,
+                base_precio_promo_usd=monto_promo_serv,
                 porcentaje=pct_as,
+                es_promo_referencial=es_ref_vta,
             )
 
     # 2. Casos Postventa de Servicio Técnico (TERMINADO / LISTO_PARA_ENTREGAR / ENTREGADO, sin venta_id duplicada)
@@ -313,7 +360,14 @@ def _recolectar_lineas_comision_st(
             continue
 
         pres = next((p for p in c.presupuestos if p.aprobado_cliente is True), None)
-        if pres is None or pres.mano_obra_usd <= Decimal("0.00"):
+        if pres is None:
+            continue
+        base_promo_caso = (
+            Decimal(str(pres.precio_promo_usd))
+            if getattr(pres, "precio_promo_usd", None) is not None and Decimal(str(pres.precio_promo_usd)) > Decimal("0.00")
+            else Decimal(str(pres.mano_obra_usd or 0))
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if base_promo_caso <= Decimal("0.00"):
             continue
 
         costo_rep = sum(
@@ -323,10 +377,11 @@ def _recolectar_lineas_comision_st(
             ),
             Decimal("0.00"),
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        monto_total_serv = (
-            pres.total_promo_usd if pres.total_promo_usd > Decimal("0.00") else pres.mano_obra_usd
-        )
-        base_neta = pres.mano_obra_usd
+        monto_cob_caso = (
+            Decimal(str(pres.monto_cobrado_usd))
+            if getattr(pres, "monto_cobrado_usd", None) is not None and Decimal(str(pres.monto_cobrado_usd)) > Decimal("0.00")
+            else (pres.total_promo_usd if pres.total_promo_usd > Decimal("0.00") else base_promo_caso)
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         if c.tecnico_id is not None:
             _agregar_linea(
@@ -339,10 +394,11 @@ def _recolectar_lineas_comision_st(
                 suc_id=c.sucursal_id,
                 emp_id=c.tecnico_id,
                 rol_com="TECNICO",
-                monto_servicio_usd=monto_total_serv,
+                monto_cobrado_cliente_usd=monto_cob_caso,
                 costo_repuestos_usd=costo_rep,
-                base_neta_usd=base_neta,
+                base_precio_promo_usd=base_promo_caso,
                 porcentaje=PORCENTAJE_TECNICO_ST,
+                es_promo_referencial=False,
             )
 
     # 3. Órdenes de Recepción Técnica de Servicio Técnico (RESUELTO_ENTREGADO con cobro > $0)
@@ -351,11 +407,17 @@ def _recolectar_lineas_comision_st(
         .filter(
             OrdenRecepcionTecnica.tipo_orden == TipoOrdenRecepcion.SERVICIO_TECNICO.value,
             OrdenRecepcionTecnica.estado == EstadoOrdenRecepcion.RESUELTO_ENTREGADO.value,
-            OrdenRecepcionTecnica.monto_pagado_ingreso_usd > Decimal("0.00"),
         )
         .all()
     )
     for o in ordenes_st:
+        monto_cob_ord = (
+            Decimal(str(o.monto_cobrado_usd))
+            if getattr(o, "monto_cobrado_usd", None) is not None and Decimal(str(o.monto_cobrado_usd)) > Decimal("0.00")
+            else Decimal(str(o.monto_pagado_ingreso_usd or 0))
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if monto_cob_ord <= Decimal("0.00"):
+            continue
         dt_ref = o.fecha_resolucion or o.fecha_recepcion
         if dt_ref is None:
             continue
@@ -363,14 +425,20 @@ def _recolectar_lineas_comision_st(
         if f_cierre < fecha_desde or f_cierre > fecha_hasta:
             continue
 
-        monto_serv = Decimal(str(o.monto_pagado_ingreso_usd or 0)).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
         costo_rep = _costo_repuestos_json(o.repuestos_usados_json)
-        base_neta = max(Decimal("0.00"), monto_serv - costo_rep).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
-        if base_neta <= Decimal("0.00"):
+        if getattr(o, "precio_promo_usd", None) is not None and Decimal(str(o.precio_promo_usd)) > Decimal("0.00"):
+            base_promo_ord = max(
+                Decimal("0.00"), Decimal(str(o.precio_promo_usd)) - costo_rep
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            es_ref_ord = False
+        else:
+            promo_rev = _revertir_regular_a_promo(monto_cob_ord, recargo_vigente_pct)
+            base_promo_ord = max(Decimal("0.00"), promo_rev - costo_rep).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            es_ref_ord = True
+
+        if base_promo_ord <= Decimal("0.00"):
             continue
 
         equipo_txt = f"{o.marca} {o.modelo}".strip() or "Equipo Servicio Técnico"
@@ -385,10 +453,11 @@ def _recolectar_lineas_comision_st(
                 suc_id=o.sucursal_id,
                 emp_id=o.tecnico_asignado_id,
                 rol_com="TECNICO",
-                monto_servicio_usd=monto_serv,
+                monto_cobrado_cliente_usd=monto_cob_ord,
                 costo_repuestos_usd=costo_rep,
-                base_neta_usd=base_neta,
+                base_precio_promo_usd=base_promo_ord,
                 porcentaje=PORCENTAJE_TECNICO_ST,
+                es_promo_referencial=es_ref_ord,
             )
 
         if o.recibido_por_id is not None and o.recibido_por_id != o.tecnico_asignado_id:
@@ -404,10 +473,11 @@ def _recolectar_lineas_comision_st(
                 suc_id=o.sucursal_id,
                 emp_id=o.recibido_por_id,
                 rol_com="ASESOR",
-                monto_servicio_usd=monto_serv,
+                monto_cobrado_cliente_usd=monto_cob_ord,
                 costo_repuestos_usd=costo_rep,
-                base_neta_usd=base_neta,
+                base_precio_promo_usd=base_promo_ord,
                 porcentaje=pct_as,
+                es_promo_referencial=es_ref_ord,
             )
 
     # Agrupar por (empleado_id, rol)
@@ -497,6 +567,7 @@ def _recolectar_lineas_comision_st(
         "fecha_hasta": fecha_hasta.isoformat(),
         "rol": rol_filtro,
         "estado_pago": estado_pago_filtro,
+        "nota_regla_promo": NOTA_REGLA_PROMO,
         "resumen_quincena": {
             "total_a_pagar_usd": redondear_usd(total_general),
             "total_tecnicos_usd": redondear_usd(total_tec),
@@ -830,7 +901,7 @@ def _generar_excel_st_quincenal(datos: dict[str, Any]) -> bytes:
 
     sub = (
         f"Quincena: {datos['fecha_desde']} al {datos['fecha_hasta']}  |  "
-        f"Rol: {datos['rol']}  |  Estado: {datos['estado_pago']}"
+        f"Rol: {datos['rol']}  |  Estado: {datos['estado_pago']}  |  {NOTA_REGLA_PROMO}"
     )
 
     # Hoja 1: Resumen_Por_Empleado
@@ -841,9 +912,9 @@ def _generar_excel_st_quincenal(datos: dict[str, Any]) -> bytes:
         "Rol",
         "Sucursal",
         "Órdenes Atendidas",
-        "Base Neta (USD)",
-        "% Aplicado",
-        "Total Comisión (USD)",
+        "Base Comisionable — Precio Promo ($)",
+        "% Comisión",
+        "Comisión a Pagar ($)",
         "Estado Pago",
     ]
     ws1.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(cols1))
@@ -923,18 +994,19 @@ def _generar_excel_st_quincenal(datos: dict[str, Any]) -> bytes:
         "Sucursal",
         "Cliente",
         "Equipo / Servicio",
-        "Monto Servicio (USD)",
-        "Costo Repuestos (USD)",
-        "Base Neta (USD)",
+        "Monto Cobrado Cliente ($)",
+        "Costo Repuestos ($)",
+        "Base Comisionable — Precio Promo ($)",
+        "Promo Ref.",
         "% Comisión",
-        "Comisión (USD)",
+        "Comisión a Pagar ($)",
         "Estado Pago",
         "Fecha Pago",
         "Referencia",
     ]
     ws2.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(cols2))
     ws2.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(cols2))
-    ws2.cell(1, 1, "DETALLE AUDITABLE DE ÓRDENES DE SERVICIO TÉCNICO").font = font_title
+    ws2.cell(1, 1, "DETALLE AUDITABLE DE ÓRDENES DE SERVICIO TÉCNICO (BASE PRECIO PROMO)").font = font_title
     ws2.cell(1, 1).fill = fill_title
     ws2.cell(2, 1, sub).font = font_sub
     ws2.cell(2, 1).fill = fill_title
@@ -958,9 +1030,10 @@ def _generar_excel_st_quincenal(datos: dict[str, Any]) -> bytes:
             d["sucursal"],
             d["cliente"],
             d["equipo"],
-            float(d["monto_servicio_usd"]),
+            float(d.get("monto_cobrado_cliente_usd", d["monto_servicio_usd"])),
             float(d["costo_repuestos_usd"]),
-            float(d["base_neta_usd"]),
+            float(d.get("base_precio_promo_usd", d["base_neta_usd"])),
+            "SÍ" if d.get("es_promo_referencial") else "NO",
             float(d["porcentaje"]) / 100.0,
             float(d["comision_usd"]),
             d["estado_pago"],
@@ -969,16 +1042,18 @@ def _generar_excel_st_quincenal(datos: dict[str, Any]) -> bytes:
         ]
         for ci, val in enumerate(vals, start=1):
             c = ws2.cell(r, ci, val)
-            c.font = font_bold if ci == 12 else font_norm
+            c.font = font_bold if ci == 13 else font_norm
             c.border = borde
             if i % 2 == 1:
                 c.fill = fill_alt
-            if ci in (8, 9, 10, 12):
+            if ci in (8, 9, 10, 13):
                 c.number_format = "$#,##0.00"
                 c.alignment = Alignment(horizontal="right")
-            elif ci == 11:
+            elif ci == 12:
                 c.number_format = "0.00%"
                 c.alignment = Alignment(horizontal="right")
+            elif ci == 11:
+                c.alignment = Alignment(horizontal="center")
 
     for ws in (ws1, ws2):
         for col in ws.columns:
@@ -1007,17 +1082,19 @@ def _generar_pdf_st_quincenal(datos: dict[str, Any]) -> bytes:
 
     # Cabecera
     c.setFillColorRGB(0.0, 0.21, 0.4)
-    c.rect(36, y - 34, w - 72, 42, fill=1, stroke=0)
+    c.rect(36, y - 46, w - 72, 54, fill=1, stroke=0)
     c.setFillColorRGB(1, 1, 1)
-    c.setFont("Helvetica-Bold", 13)
+    c.setFont("Helvetica-Bold", 12.5)
     c.drawString(48, y - 12, "ALFA IMPORTACIONES — NÓMINA DE COMISIONES DE SERVICIO TÉCNICO")
-    c.setFont("Helvetica", 9)
+    c.setFont("Helvetica", 8.5)
     c.drawString(
         48,
-        y - 26,
+        y - 25,
         f"Quincena: {datos['fecha_desde']} al {datos['fecha_hasta']}  |  Rol: {datos['rol']}  |  Estado: {datos['estado_pago']}",
     )
-    y -= 54
+    c.setFont("Helvetica-Oblique", 8)
+    c.drawString(48, y - 38, NOTA_REGLA_PROMO)
+    y -= 64
 
     res = datos["resumen_quincena"]
     c.setFillColorRGB(0.06, 0.09, 0.16)
@@ -1036,12 +1113,12 @@ def _generar_pdf_st_quincenal(datos: dict[str, Any]) -> bytes:
     c.setFillColorRGB(0.93, 0.95, 0.98)
     c.rect(36, y - 14, w - 72, 18, fill=1, stroke=0)
     c.setFillColorRGB(0, 0.21, 0.4)
-    c.setFont("Helvetica-Bold", 8.5)
+    c.setFont("Helvetica-Bold", 8)
     c.drawString(40, y - 9, "EMPLEADO")
-    c.drawString(185, y - 9, "ROL")
-    c.drawString(245, y - 9, "ÓRD.")
-    c.drawRightString(330, y - 9, "BASE NETA")
-    c.drawRightString(410, y - 9, "COMISIÓN")
+    c.drawString(175, y - 9, "ROL")
+    c.drawString(235, y - 9, "ÓRD.")
+    c.drawRightString(330, y - 9, "BASE PROMO ($)")
+    c.drawRightString(410, y - 9, "COMISIÓN ($)")
     c.drawString(425, y - 9, "ESTADO")
     c.drawString(500, y - 9, "FIRMA RECIBIDO")
     y -= 22

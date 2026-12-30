@@ -36,6 +36,16 @@ def asegurar_columnas_compatibles() -> None:
             with motor.begin() as conexion:
                 conexion.execute(text("ALTER TABLE compras ADD COLUMN requisicion_compra_id INTEGER NULL"))
 
+    for tbl_st in ("casos_presupuestos", "ordenes_recepcion_tecnica"):
+        if inspector.has_table(tbl_st):
+            cols_st = {col["name"] for col in inspector.get_columns(tbl_st)}
+            if "precio_promo_usd" not in cols_st:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE {tbl_st} ADD COLUMN precio_promo_usd NUMERIC(12, 2) NULL"))
+            if "monto_cobrado_usd" not in cols_st:
+                with motor.begin() as conexion:
+                    conexion.execute(text(f"ALTER TABLE {tbl_st} ADD COLUMN monto_cobrado_usd NUMERIC(12, 2) NULL"))
+
     if inspector.has_table("precios_expansion"):
         columnas_pe = {col["name"] for col in inspector.get_columns("precios_expansion")}
         if "sku_componente_referencia" not in columnas_pe:

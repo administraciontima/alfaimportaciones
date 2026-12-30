@@ -272,3 +272,178 @@ def test_comisiones_servicio_tecnico_quincenal_completo() -> None:
             headers=hdr,
         )
         assert r_dup.status_code == 409, r_dup.text
+
+
+def test_regla_global_base_precio_promo_en_ventas_y_servicio_tecnico() -> None:
+    """
+    Verifica la regla global de Base Comisionable a Precio Promo:
+    - Venta con precio_promo_usd = $200.00 cobrada a Precio Regular $230.00 -> comisión sobre $200.00 ($10.00 al 5%).
+    - Orden ST con precio_promo_usd = $50.00 cobrada a Precio Regular $58.00 -> comisión técnico $25.00 (50%) y asesor $2.50 (5%).
+    - Balance General cuadrado en $0.00.
+    """
+    suf = uuid.uuid4().hex[:6].upper()
+    f_ini = date(2026, 10, 1)
+    f_fin = date(2026, 10, 15)
+    f_op = date(2026, 10, 8)
+
+    with TestClient(app) as client:
+        hdr = _login(client, "direccion@alfaimportaciones.com", "Alfa2026!")
+
+        bd = SesionLocal()
+        try:
+            suc = bd.query(Sucursal).order_by(Sucursal.id.asc()).first()
+            assert suc is not None
+
+            tec = Usuario(
+                nombre=f"Tec Promo {suf}",
+                correo=f"tecp_{suf.lower()}@alfa.test",
+                clave_hash="hash_test_dummy",
+                rol=RolUsuario.TECNICO.value,
+                sucursal_id=suc.id,
+                activo=True,
+            )
+            ase = Usuario(
+                nombre=f"Ase Promo {suf}",
+                correo=f"asep_{suf.lower()}@alfa.test",
+                clave_hash="hash_test_dummy",
+                rol=RolUsuario.ASESORA.value,
+                sucursal_id=suc.id,
+                activo=True,
+                comision_pasillo_pct=Decimal("5.00"),
+                comision_leads_pct=Decimal("8.00"),
+            )
+            bd.add_all([tec, ase])
+            bd.flush()
+
+            art_serv = (
+                bd.query(CatalogoArticulo)
+                .filter(CatalogoArticulo.tipo == TipoArticulo.SERVICIO.value)
+                .first()
+            )
+            if art_serv is None:
+                art_serv = CatalogoArticulo(
+                    sku=f"SERV-PR-{suf}",
+                    descripcion="Servicio Técnico General",
+                    tipo=TipoArticulo.SERVICIO.value,
+                    categoria="SERVICIO",
+                    activo=True,
+                )
+                bd.add(art_serv)
+                bd.flush()
+
+            art_acc = (
+                bd.query(CatalogoArticulo)
+                .filter(CatalogoArticulo.tipo != TipoArticulo.SERVICIO.value)
+                .first()
+            )
+            if art_acc is None:
+                art_acc = CatalogoArticulo(
+                    sku=f"ACC-PR-{suf}",
+                    descripcion="Laptop Promo Test",
+                    tipo=TipoArticulo.COMPONENTE.value,
+                    categoria="EQUIPO",
+                    activo=True,
+                )
+                bd.add(art_acc)
+                bd.flush()
+
+            # 1. Venta de equipo: Promo $200.00, Regular cobrado $230.00
+            v_eq = Venta(
+                numero_venta=f"VTA-PR-{suf}",
+                fecha=f_op,
+                sucursal_id=suc.id,
+                asesor_id=ase.id,
+                origen_venta=OrigenVenta.PASILLO.value,
+                estado=EstadoVenta.CUADRADA.value,
+                total_promo_usd=Decimal("200.00"),
+                total_regular_usd=Decimal("230.00"),
+                creado_por_id=ase.id,
+            )
+            bd.add(v_eq)
+            bd.flush()
+            bd.add(
+                VentaDetalle(
+                    venta_id=v_eq.id,
+                    articulo_id=art_acc.id,
+                    descripcion="Equipo Promo 200 / Regular 230",
+                    cantidad=1,
+                    precio_promo_usd=Decimal("200.00"),
+                    precio_regular_usd=Decimal("230.00"),
+                    costo_total_snapshot_usd=Decimal("120.00"),
+                )
+            )
+
+            # 2. Orden de Servicio Técnico: Promo $50.00, Regular cobrado $58.00
+            v_st = Venta(
+                numero_venta=f"ST-PR-{suf}",
+                fecha=f_op,
+                sucursal_id=suc.id,
+                asesor_id=ase.id,
+                tecnico_id=tec.id,
+                origen_venta=OrigenVenta.PASILLO.value,
+                estado=EstadoVenta.CUADRADA.value,
+                total_promo_usd=Decimal("50.00"),
+                total_regular_usd=Decimal("58.00"),
+                creado_por_id=ase.id,
+            )
+            bd.add(v_st)
+            bd.flush()
+            bd.add(
+                VentaDetalle(
+                    venta_id=v_st.id,
+                    articulo_id=art_serv.id,
+                    descripcion="Mantenimiento preventivo completo",
+                    descripcion_servicio="Mantenimiento preventivo completo",
+                    cantidad=1,
+                    precio_promo_usd=Decimal("50.00"),
+                    precio_regular_usd=Decimal("58.00"),
+                    costo_total_snapshot_usd=Decimal("0.00"),
+                )
+            )
+
+            ase_id = ase.id
+            tec_id = tec.id
+            bd.commit()
+        finally:
+            bd.close()
+
+        # Verificar Comisión de Ventas sobre $200.00 (5% = $10.00, NO sobre $230.00 = $11.50)
+        r_vta = client.get(
+            f"/api/comisiones/reporte?fecha_inicio={f_ini}&fecha_fin={f_fin}&personal_id={ase_id}&estado_comision=TODOS",
+            headers=hdr,
+        )
+        assert r_vta.status_code == 200, r_vta.text
+        d_vta = r_vta.json()
+        assert "Precio Promo" in d_vta.get("nota_regla_promo", "")
+        assert len(d_vta["detalle_ventas"]) == 1
+        det_v = d_vta["detalle_ventas"][0]
+        assert det_v["monto_cobrado_usd"] == 230.0
+        assert det_v["base_promo_usd"] == 200.0
+        assert det_v["comision_usd"] == 10.0
+
+        # Verificar Comisión de Servicio Técnico sobre $50.00 (NO sobre $58.00)
+        r_st = client.get(
+            f"/api/comisiones/servicio-tecnico/quincenal?fecha_desde={f_ini}&fecha_hasta={f_fin}&rol=TODOS&estado_pago=PENDIENTE_PAGO",
+            headers=hdr,
+        )
+        assert r_st.status_code == 200, r_st.text
+        d_st = r_st.json()
+        assert "Precio Promo" in d_st.get("nota_regla_promo", "")
+
+        ln_tec = next(
+            x for x in d_st["detalle_ordenes"]
+            if x["codigo_os"] == f"ST-PR-{suf}" and x["empleado_id"] == tec_id and x["rol"] == "TECNICO"
+        )
+        ln_ase = next(
+            x for x in d_st["detalle_ordenes"]
+            if x["codigo_os"] == f"ST-PR-{suf}" and x["empleado_id"] == ase_id and x["rol"] == "ASESOR"
+        )
+        assert ln_tec["monto_cobrado_cliente_usd"] == 58.0
+        assert ln_tec["base_precio_promo_usd"] == 50.0
+        assert ln_tec["comision_usd"] == 25.0  # 50% de $50 (no $29 de $58)
+
+        assert ln_ase["monto_cobrado_cliente_usd"] == 58.0
+        assert ln_ase["base_precio_promo_usd"] == 50.0
+        assert ln_ase["comision_usd"] == 2.5  # 5% de $50 (no $2.90 de $58)
+
+        _verificar_balance_cuadrado(client, hdr)

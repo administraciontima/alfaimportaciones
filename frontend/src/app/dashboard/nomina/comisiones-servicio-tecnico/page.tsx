@@ -63,9 +63,12 @@ interface DetalleOrdenST {
   empleado_id: number;
   empleado_nombre: string;
   rol: "TECNICO" | "ASESOR" | string;
+  monto_cobrado_cliente_usd?: number;
   monto_servicio_usd: number;
   costo_repuestos_usd: number;
+  base_precio_promo_usd?: number;
   base_neta_usd: number;
+  es_promo_referencial?: boolean;
   porcentaje: number;
   comision_usd: number;
   estado_pago: string;
@@ -386,8 +389,10 @@ export default function PaginaComisionesServicioTecnico() {
             Comisiones Quincenales de Servicio Técnico
           </h2>
           <p className="text-sm text-slate-500">
-            Auditoría y pago quincenal por mano de obra neta de órdenes
-            completadas/pagadas para Técnicos y Asesores.
+            Auditoría y pago quincenal para Técnicos y Asesores.{" "}
+            <span className="font-semibold text-[#003566]">
+              Todas las comisiones de ventas y servicio técnico se liquidan sobre Precio Promo.
+            </span>
           </p>
         </div>
 
@@ -690,8 +695,8 @@ export default function PaginaComisionesServicioTecnico() {
                   <th className="px-4 py-3">Rol</th>
                   <th className="px-4 py-3">Sucursal</th>
                   <th className="px-4 py-3 text-center">Órdenes</th>
-                  <th className="px-4 py-3 text-right">Base Neta ($)</th>
-                  <th className="px-4 py-3 text-right">Total a Pagar ($)</th>
+                  <th className="px-4 py-3 text-right">Base Precio Promo ($)</th>
+                  <th className="px-4 py-3 text-right">Comisión a Pagar ($)</th>
                   <th className="px-4 py-3">Estado</th>
                   <th className="px-4 py-3 text-right">Acciones</th>
                 </tr>
@@ -801,17 +806,17 @@ export default function PaginaComisionesServicioTecnico() {
                                     <th className="px-3 py-2">Cliente</th>
                                     <th className="px-3 py-2">Equipo / Servicio</th>
                                     <th className="px-3 py-2 text-right">
-                                      Servicio ($)
+                                      Monto Cobrado ($)
                                     </th>
                                     <th className="px-3 py-2 text-right">
                                       Repuestos ($)
                                     </th>
                                     <th className="px-3 py-2 text-right">
-                                      Base Neta ($)
+                                      Base Precio Promo ($)
                                     </th>
-                                    <th className="px-3 py-2 text-right">%</th>
+                                    <th className="px-3 py-2 text-right">% Comisión</th>
                                     <th className="px-3 py-2 text-right">
-                                      Comisión ($)
+                                      Comisión a Pagar ($)
                                     </th>
                                     <th className="px-3 py-2">Estado</th>
                                   </tr>
@@ -833,14 +838,25 @@ export default function PaginaComisionesServicioTecnico() {
                                       <td className="px-3 py-2 text-slate-700 max-w-xs truncate">
                                         {o.equipo}
                                       </td>
-                                      <td className="px-3 py-2 text-right">
-                                        {formatearUsd(o.monto_servicio_usd)}
+                                      <td className="px-3 py-2 text-right text-slate-500">
+                                        {formatearUsd(
+                                          o.monto_cobrado_cliente_usd ??
+                                            o.monto_servicio_usd
+                                        )}
                                       </td>
                                       <td className="px-3 py-2 text-right text-slate-500">
                                         {formatearUsd(o.costo_repuestos_usd)}
                                       </td>
-                                      <td className="px-3 py-2 text-right font-semibold">
-                                        {formatearUsd(o.base_neta_usd)}
+                                      <td className="px-3 py-2 text-right font-semibold text-[#003566]">
+                                        {formatearUsd(
+                                          o.base_precio_promo_usd ??
+                                            o.base_neta_usd
+                                        )}
+                                        {o.es_promo_referencial && (
+                                          <span className="ml-1 text-[10px] font-normal text-amber-700">
+                                            (Ref.)
+                                          </span>
+                                        )}
                                       </td>
                                       <td className="px-3 py-2 text-right">
                                         {o.porcentaje}%

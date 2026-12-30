@@ -1193,22 +1193,40 @@ def obtener_reporte_comisiones_avanzado(
             continue
 
         # Calcular base Precio Promo USD excluyendo Servicio Técnico
+        tiene_no_servicio = False
         if not v.detalles:
             base_promo = v.total_promo_usd
             productos_txt = "Venta general"
+            tiene_no_servicio = True
         else:
             base_promo = Decimal("0")
             nombres_prod: list[str] = []
             for det in v.detalles:
                 es_serv = det.articulo is not None and det.articulo.tipo == TipoArticulo.SERVICIO.value
                 if not es_serv:
+                    tiene_no_servicio = True
                     base_promo += det.precio_promo_usd * Decimal(det.cantidad)
                     desc = det.descripcion or (det.articulo.descripcion if det.articulo else "Producto")
                     nombres_prod.append(f"{det.cantidad}x {desc}" if det.cantidad > 1 else desc)
             productos_txt = ", ".join(nombres_prod) if nombres_prod else "Servicio Técnico"
 
         if base_promo <= 0:
-            continue
+            # Fallback histórico referencial solo si la venta incluye productos (no servicio técnico puro)
+            reg_tot = Decimal(str(getattr(v, "total_regular_usd", 0) or 0))
+            if tiene_no_servicio and reg_tot > 0:
+                rec_snap = Decimal(str(getattr(v, "recargo_porcentaje_snapshot", 0) or 0))
+                if rec_snap <= 0:
+                    rec_snap = Decimal("15.00")
+                base_promo = (reg_tot / (Decimal("1.00") + rec_snap / Decimal("100.00"))).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                es_promo_ref = True
+            else:
+                continue
+        else:
+            es_promo_ref = False
+
+        monto_cobrado_vta = Decimal(str(getattr(v, "total_regular_usd", 0) or 0)) or base_promo
 
         origen_vta = (getattr(v, "origen_venta", OrigenVenta.PASILLO.value) or OrigenVenta.PASILLO.value).upper()
         estado_com_vta = (getattr(v, "estado_comision", EstadoComision.PENDIENTE.value) or EstadoComision.PENDIENTE.value).upper()
@@ -1250,7 +1268,9 @@ def obtener_reporte_comisiones_avanzado(
                 "origen": origen_vta,
                 "estado_comision": estado_com_vta,
                 "liquidacion_id": getattr(v, "liquidacion_id", None),
+                "monto_cobrado_usd": redondear_usd(monto_cobrado_vta),
                 "base_promo_usd": redondear_usd(base_promo),
+                "es_promo_referencial": es_promo_ref,
                 "porcentaje_aplicado": pct,
                 "comision_usd": redondear_usd(comision),
             }
@@ -1366,6 +1386,7 @@ def obtener_reporte_comisiones_avanzado(
         "fecha_fin": f_fin.isoformat(),
         "estado_comision": estado_com_norm,
         "tasa_bcv_referencia": tasa_bcv_ref,
+        "nota_regla_promo": "Todas las comisiones de ventas y servicio técnico se liquidan sobre Precio Promo.",
         "resumen_general": {
             "total_ventas": total_ventas_gen,
             "volumen_promo_usd": redondear_usd(vol_promo_gen),
@@ -1569,7 +1590,24 @@ def crear_liquidacion_comisiones(
 
         base_promo, origen_vta, _pct, comision, _prod = _calcular_comision_venta_individual(v, personal)
         if base_promo <= 0:
-            continue
+            # Fallback histórico referencial si solo tiene total_regular_usd sin precio_promo_usd
+            reg_tot = Decimal(str(getattr(v, "total_regular_usd", 0) or 0))
+            if reg_tot > 0:
+                rec_snap = Decimal(str(getattr(v, "recargo_porcentaje_snapshot", 0) or 0))
+                if rec_snap <= 0:
+                    rec_snap = Decimal("15.00")
+                base_promo = (reg_tot / (Decimal("1.00") + rec_snap / Decimal("100.00"))).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                comision = (base_promo * Decimal(str(_pct)) / Decimal("100")).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                es_promo_ref = True
+            else:
+                continue
+        else:
+            es_promo_ref = False
+
         if origen_vta == OrigenVenta.LEAD.value:
             cantidad_lead += 1
             monto_lead += comision
