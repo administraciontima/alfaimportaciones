@@ -503,9 +503,8 @@ export default function PaginaHistorialVentas() {
                         <FileDown className="w-3.5 h-3.5" />
                         PDF
                       </button>
-                      {!esAsesora &&
-                        (v.tipo_entrega?.toLowerCase().includes("deliv") ||
-                          v.tipo_entrega?.toLowerCase().includes("env")) && (
+                      {(v.tipo_entrega?.toLowerCase().includes("deliv") ||
+                        v.tipo_entrega?.toLowerCase().includes("env")) && (
                         <button
                           type="button"
                           onClick={() =>

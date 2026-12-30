@@ -917,8 +917,6 @@ def descargar_etiqueta_envio_prenota_pdf(
     )
     if pn is None:
         raise HTTPException(status_code=404, detail="Pre-Nota no encontrada.")
-    if pn.asesor_online_id != usuario.id and usuario.rol not in ROLES_AUDITORIA_PRENOTAS:
-        raise HTTPException(status_code=403, detail="No tienes permiso para ver esta Pre-Nota.")
     if normalizar_tipo_entrega(getattr(pn, "metodo_entrega", None)) == "RETIRO_TIENDA":
         raise HTTPException(
             status_code=400,
