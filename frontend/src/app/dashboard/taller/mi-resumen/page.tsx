@@ -1,8 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertCircle, Award } from "lucide-react";
-import { ErrorApi, formatearUsd, solicitarApi } from "@/servicios/api";
+import { AlertCircle, Award, FileSpreadsheet } from "lucide-react";
+import { usarSesion } from "@/contexto/SesionContexto";
+import {
+  descargarPdfApi,
+  ErrorApi,
+  formatearUsd,
+  solicitarApi,
+} from "@/servicios/api";
+import type { UsuarioOperativo } from "@/tipos/finanzas";
 import type { ResumenTecnico } from "@/tipos/taller";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
@@ -22,19 +29,38 @@ const MESES = [
 ];
 
 export default function PaginaMiResumenTecnico() {
+  const { usuario } = usarSesion();
+  const esTecnico = usuario?.rol === "TECNICO";
   const hoy = new Date();
   const [mes, setMes] = useState(hoy.getMonth() + 1);
   const [anio, setAnio] = useState(hoy.getFullYear());
+  const [tecnicoId, setTecnicoId] = useState<string>("");
+  const [tecnicosLista, setTecnicosLista] = useState<UsuarioOperativo[]>([]);
   const [resumen, setResumen] = useState<ResumenTecnico | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (esTecnico) return;
+    solicitarApi<UsuarioOperativo[]>("/api/usuarios/operativos")
+      .then((res) => setTecnicosLista(res))
+      .catch(() => {});
+  }, [esTecnico]);
 
   const cargarResumen = useCallback(async () => {
     setCargando(true);
     setError(null);
     try {
+      const params = new URLSearchParams({
+        mes: String(mes),
+        anio: String(anio),
+      });
+      if (!esTecnico && tecnicoId) {
+        params.set("tecnico_id", tecnicoId);
+      }
       const datos = await solicitarApi<ResumenTecnico>(
-        `/api/taller/resumen-tecnico?mes=${mes}&anio=${anio}`
+        `/api/taller/resumen-tecnico?${params.toString()}`
       );
       setResumen(datos);
     } catch (err) {
@@ -46,7 +72,37 @@ export default function PaginaMiResumenTecnico() {
     } finally {
       setCargando(false);
     }
-  }, [mes, anio]);
+  }, [mes, anio, esTecnico, tecnicoId]);
+
+  const descargarExcel = async (todosLosTecnicos: boolean) => {
+    setDescargandoExcel(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({
+        mes: String(mes),
+        anio: String(anio),
+      });
+      if (!todosLosTecnicos && !esTecnico && tecnicoId) {
+        params.set("tecnico_id", tecnicoId);
+      }
+      const sufijo = `${anio}_${String(mes).padStart(2, "0")}`;
+      const nombre = todosLosTecnicos
+        ? `Comisiones_Tecnicos_Consolidado_${sufijo}.xlsx`
+        : `Resumen_Tecnico_${sufijo}.xlsx`;
+      await descargarPdfApi(
+        `/api/taller/resumen-tecnico/excel?${params.toString()}`,
+        nombre
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo descargar el reporte Excel de taller."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
+  };
 
   useEffect(() => {
     void cargarResumen();
@@ -68,7 +124,21 @@ export default function PaginaMiResumenTecnico() {
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!esTecnico && (
+            <select
+              value={tecnicoId}
+              onChange={(e) => setTecnicoId(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white max-w-[220px]"
+            >
+              <option value="">Mi resumen / Seleccionar técnico</option>
+              {tecnicosLista.map((t) => (
+                <option key={t.id} value={String(t.id)}>
+                  {t.nombre} ({t.rol})
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={mes}
             onChange={(e) => setMes(Number(e.target.value))}
@@ -88,6 +158,15 @@ export default function PaginaMiResumenTecnico() {
             onChange={(e) => setAnio(Number(e.target.value))}
             className="w-24 px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
           />
+          <button
+            type="button"
+            disabled={descargandoExcel}
+            onClick={() => void descargarExcel(!esTecnico && !tecnicoId)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            {!esTecnico && !tecnicoId ? "Excel Todos los Técnicos" : "Exportar Excel"}
+          </button>
         </div>
       </div>
 

@@ -1590,6 +1590,83 @@ def listar_traslados(
     return [_serializar_traslado(t) for t in filas]
 
 
+@enrutador.get("/traslados/excel")
+def descargar_reporte_traslados_excel(
+    estado: EstadoTraslado | None = Query(default=None),
+    origen_id: int | None = Query(default=None),
+    destino_id: int | None = Query(default=None),
+    fecha_inicio: date | None = Query(default=None),
+    fecha_fin: date | None = Query(default=None),
+    busqueda: str | None = Query(default=None),
+    _usuario: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+):
+    from fastapi import Response
+    from app.servicios.excel_reportes import generar_excel_despachos_tiendas
+
+    consulta = bd.query(Traslado).options(
+        joinedload(Traslado.origen),
+        joinedload(Traslado.destino),
+        joinedload(Traslado.enviado_por),
+        joinedload(Traslado.recibido_por),
+        joinedload(Traslado.detalles).joinedload(TrasladoDetalle.equipo),
+        joinedload(Traslado.detalles).joinedload(TrasladoDetalle.articulo),
+    )
+    if estado is not None:
+        consulta = consulta.filter(Traslado.estado == estado.value)
+    if origen_id is not None:
+        consulta = consulta.filter(Traslado.origen_id == origen_id)
+    if destino_id is not None:
+        consulta = consulta.filter(Traslado.destino_id == destino_id)
+    if fecha_inicio is not None:
+        dt_ini = datetime.combine(fecha_inicio, datetime.min.time(), tzinfo=timezone.utc)
+        consulta = consulta.filter(Traslado.fecha_envio >= dt_ini)
+    if fecha_fin is not None:
+        dt_fin = datetime.combine(fecha_fin, datetime.max.time(), tzinfo=timezone.utc)
+        consulta = consulta.filter(Traslado.fecha_envio <= dt_fin)
+
+    filas = [_serializar_traslado(t) for t in consulta.order_by(Traslado.id.desc()).all()]
+    if busqueda and busqueda.strip():
+        q = busqueda.strip().lower()
+        filtradas = []
+        for t in filas:
+            items_txt = " ".join(
+                f"{d.get('serial') or ''} {d.get('modelo') or ''} {d.get('sku') or ''} {d.get('descripcion') or ''}"
+                for d in t.get("detalles") or []
+            )
+            texto = " ".join(
+                [
+                    str(t.get("numero_traslado") or ""),
+                    str(t.get("origen") or ""),
+                    str(t.get("destino") or ""),
+                    str(t.get("estado") or ""),
+                    str(t.get("enviado_por") or ""),
+                    str(t.get("recibido_por") or ""),
+                    str(t.get("nota") or ""),
+                    items_txt,
+                ]
+            ).lower()
+            if q in texto:
+                filtradas.append(t)
+        filas = filtradas
+
+    partes_sub = []
+    if fecha_inicio or fecha_fin:
+        partes_sub.append(f"Fechas: {fecha_inicio.isoformat() if fecha_inicio else 'Inicio'} a {fecha_fin.isoformat() if fecha_fin else 'Hoy'}")
+    if estado is not None:
+        partes_sub.append(f"Estado: {estado.value}")
+    partes_sub.append(f"Total despachos: {len(filas)}")
+    subtitulo = "  |  ".join(partes_sub)
+
+    contenido = generar_excel_despachos_tiendas(filas, subtitulo)
+    hoy_str = obtener_fecha_hoy().isoformat()
+    return Response(
+        content=contenido,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="Reporte_Despachos_Tiendas_{hoy_str}.xlsx"'},
+    )
+
+
 @enrutador.post("/traslados", status_code=status.HTTP_201_CREATED)
 def crear_traslado(
     datos: TrasladoCrearEntrada,
@@ -1883,6 +1960,41 @@ def descargar_hoja_traslado_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="nota_despacho_{traslado.numero_traslado}.pdf"'},
+    )
+
+
+@enrutador.get("/traslados/{traslado_id}/excel")
+def descargar_hoja_traslado_excel(
+    traslado_id: int,
+    _usuario: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+):
+    from fastapi import Response
+    from app.servicios.excel_reportes import generar_excel_despachos_tiendas
+
+    traslado = (
+        bd.query(Traslado)
+        .options(
+            joinedload(Traslado.origen),
+            joinedload(Traslado.destino),
+            joinedload(Traslado.enviado_por),
+            joinedload(Traslado.recibido_por),
+            joinedload(Traslado.detalles).joinedload(TrasladoDetalle.equipo),
+            joinedload(Traslado.detalles).joinedload(TrasladoDetalle.articulo),
+        )
+        .filter(Traslado.id == traslado_id)
+        .first()
+    )
+    if traslado is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Traslado no encontrado.")
+
+    data = _serializar_traslado(traslado)
+    subtitulo = f"Despacho {data['numero_traslado']}  |  {data['origen']} → {data['destino']}  |  Estado: {data['estado']}"
+    contenido = generar_excel_despachos_tiendas([data], subtitulo)
+    return Response(
+        content=contenido,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="Despacho_{traslado.numero_traslado}.xlsx"'},
     )
 
 

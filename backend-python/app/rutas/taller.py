@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import extract, func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -844,39 +844,29 @@ def eliminar_caso(
 
 # ---------------- Resumen Mensual del Técnico (sin costos) ----------------
 
-@enrutador.get("/resumen-tecnico")
-def obtener_resumen_tecnico(
-    mes: int | None = Query(default=None, ge=1, le=12),
-    anio: int | None = Query(default=None, ge=2020, le=2100),
-    tecnico_id: int | None = Query(default=None),
-    usuario_actual: Usuario = Depends(obtener_usuario_actual),
-    bd: Session = Depends(obtener_bd),
+def _construir_resumen_tecnico(
+    bd: Session,
+    tecnico: Usuario,
+    mes_obj: int,
+    anio_obj: int,
+    fecha_inicio: date | None = None,
+    fecha_fin: date | None = None,
 ) -> dict[str, Any]:
-    hoy = obtener_fecha_hoy()
-    mes_obj = mes or hoy.month
-    anio_obj = anio or hoy.year
+    id_objetivo = tecnico.id
 
-    # Si es técnico, solo puede consultar su propio resumen
-    if usuario_actual.rol == RolUsuario.TECNICO.value:
-        id_objetivo = usuario_actual.id
-    else:
-        id_objetivo = tecnico_id or usuario_actual.id
-
-    tecnico = bd.query(Usuario).filter(Usuario.id == id_objetivo).first()
-    if tecnico is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Técnico no encontrado.")
-
-    preparaciones = (
+    q_prep = (
         bd.query(Preparacion)
         .options(joinedload(Preparacion.equipo))
-        .filter(
-            Preparacion.tecnico_id == id_objetivo,
+        .filter(Preparacion.tecnico_id == id_objetivo)
+    )
+    if fecha_inicio is not None and fecha_fin is not None:
+        q_prep = q_prep.filter(Preparacion.fecha >= fecha_inicio, Preparacion.fecha <= fecha_fin)
+    else:
+        q_prep = q_prep.filter(
             extract("month", Preparacion.fecha) == mes_obj,
             extract("year", Preparacion.fecha) == anio_obj,
         )
-        .order_by(Preparacion.fecha.desc(), Preparacion.id.desc())
-        .all()
-    )
+    preparaciones = q_prep.order_by(Preparacion.fecha.desc(), Preparacion.id.desc()).all()
     pago_preparaciones = sum((p.pago_tecnico_usd for p in preparaciones), Decimal("0.00"))
 
     estados_comisionables = {
@@ -884,24 +874,30 @@ def obtener_resumen_tecnico(
         EstadoCasoPostventa.LISTO_PARA_ENTREGAR.value,
         EstadoCasoPostventa.ENTREGADO.value,
     }
-    casos_st = (
+    q_casos = (
         bd.query(CasoPostventa)
         .options(joinedload(CasoPostventa.presupuestos))
         .filter(
             CasoPostventa.tecnico_id == id_objetivo,
             CasoPostventa.tipo == TipoCasoPostventa.SERVICIO.value,
             CasoPostventa.estado.in_(estados_comisionables),
+        )
+    )
+    if fecha_inicio is not None and fecha_fin is not None:
+        q_casos = q_casos.filter(
+            CasoPostventa.fecha_ingreso >= fecha_inicio,
+            CasoPostventa.fecha_ingreso <= fecha_fin,
+        )
+    else:
+        q_casos = q_casos.filter(
             extract("month", CasoPostventa.fecha_ingreso) == mes_obj,
             extract("year", CasoPostventa.fecha_ingreso) == anio_obj,
         )
-        .all()
-    )
+    casos_st = q_casos.all()
 
     comision_servicios = Decimal("0.00")
     detalle_servicios: list[dict[str, Any]] = []
     for c in casos_st:
-        # Si el caso ya está unido/facturado en una Nota de Venta POS (venta_id),
-        # su comisión 50% ya se contabiliza desde la venta POS (evita duplicidad).
         if getattr(c, "venta_id", None) is not None:
             continue
         pres_aprobado = next((p for p in c.presupuestos if p.aprobado_cliente is True), None)
@@ -913,6 +909,7 @@ def obtener_resumen_tecnico(
         comision_servicios += comision
         detalle_servicios.append(
             {
+                "fecha": c.fecha_ingreso.isoformat() if c.fecha_ingreso else None,
                 "numero_caso": c.numero_caso,
                 "descripcion_equipo": c.descripcion_equipo,
                 "mano_obra_usd": redondear_usd(pres_aprobado.mano_obra_usd),
@@ -921,19 +918,22 @@ def obtener_resumen_tecnico(
             }
         )
 
-    # Servicios técnicos cobrados desde el POS (50% sobre Precio Promo USD de líneas de servicio)
-    ventas_servicios_pos = (
+    q_ventas_st = (
         bd.query(Venta)
         .options(joinedload(Venta.detalles).joinedload(VentaDetalle.articulo))
         .filter(
             Venta.estado != EstadoVenta.ANULADA.value,
             Venta.tecnico_id == id_objetivo,
+        )
+    )
+    if fecha_inicio is not None and fecha_fin is not None:
+        q_ventas_st = q_ventas_st.filter(Venta.fecha >= fecha_inicio, Venta.fecha <= fecha_fin)
+    else:
+        q_ventas_st = q_ventas_st.filter(
             extract("month", Venta.fecha) == mes_obj,
             extract("year", Venta.fecha) == anio_obj,
         )
-        .order_by(Venta.fecha.desc(), Venta.id.desc())
-        .all()
-    )
+    ventas_servicios_pos = q_ventas_st.order_by(Venta.fecha.desc(), Venta.id.desc()).all()
     for v in ventas_servicios_pos:
         for det in v.detalles:
             if det.articulo is not None and det.articulo.tipo == TipoArticulo.SERVICIO.value:
@@ -944,6 +944,7 @@ def obtener_resumen_tecnico(
                 comision_servicios += comision
                 detalle_servicios.append(
                     {
+                        "fecha": v.fecha.isoformat() if v.fecha else None,
                         "numero_caso": v.numero_venta,
                         "descripcion_equipo": (det.descripcion_servicio or det.descripcion),
                         "mano_obra_usd": redondear_usd(subtotal_promo),
@@ -952,18 +953,22 @@ def obtener_resumen_tecnico(
                     }
                 )
 
-    # Ventas donde el técnico figura como asesor (2% sobre Precio Promo USD de productos/equipos/componentes)
-    ventas_como_asesor = (
+    q_ventas_as = (
         bd.query(Venta)
         .options(joinedload(Venta.detalles).joinedload(VentaDetalle.articulo))
         .filter(
             Venta.estado != EstadoVenta.ANULADA.value,
             Venta.asesor_id == id_objetivo,
+        )
+    )
+    if fecha_inicio is not None and fecha_fin is not None:
+        q_ventas_as = q_ventas_as.filter(Venta.fecha >= fecha_inicio, Venta.fecha <= fecha_fin)
+    else:
+        q_ventas_as = q_ventas_as.filter(
             extract("month", Venta.fecha) == mes_obj,
             extract("year", Venta.fecha) == anio_obj,
         )
-        .all()
-    )
+    ventas_como_asesor = q_ventas_as.all()
     base_ventas_asesor = Decimal("0.00")
     for v in ventas_como_asesor:
         for det in v.detalles:
@@ -992,6 +997,7 @@ def obtener_resumen_tecnico(
                 "id": p.id,
                 "fecha": p.fecha.isoformat(),
                 "serial": p.equipo.serial if p.equipo else None,
+                "modelo": p.equipo.modelo if p.equipo else None,
                 "tipo": p.tipo,
                 "resultado": p.resultado,
                 "pago_tecnico_usd": redondear_usd(p.pago_tecnico_usd),
@@ -1000,3 +1006,110 @@ def obtener_resumen_tecnico(
         ],
         "detalle_servicios": detalle_servicios,
     }
+
+
+@enrutador.get("/resumen-tecnico")
+def obtener_resumen_tecnico(
+    mes: int | None = Query(default=None, ge=1, le=12),
+    anio: int | None = Query(default=None, ge=2020, le=2100),
+    tecnico_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> dict[str, Any]:
+    hoy = obtener_fecha_hoy()
+    mes_obj = mes or hoy.month
+    anio_obj = anio or hoy.year
+
+    # Si es técnico, solo puede consultar su propio resumen
+    if usuario_actual.rol == RolUsuario.TECNICO.value:
+        id_objetivo = usuario_actual.id
+    else:
+        id_objetivo = tecnico_id or usuario_actual.id
+
+    tecnico = bd.query(Usuario).filter(Usuario.id == id_objetivo).first()
+    if tecnico is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Técnico no encontrado.")
+
+    return _construir_resumen_tecnico(bd, tecnico, mes_obj, anio_obj)
+
+
+@enrutador.get("/resumen-tecnico/excel")
+def descargar_resumen_tecnico_excel(
+    mes: int | None = Query(default=None, ge=1, le=12),
+    anio: int | None = Query(default=None, ge=2020, le=2100),
+    fecha_inicio: date | None = Query(default=None),
+    fecha_fin: date | None = Query(default=None),
+    tecnico_id: int | None = Query(default=None),
+    usuario_actual: Usuario = Depends(obtener_usuario_actual),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    from app.servicios.excel_reportes import generar_excel_comisiones_tecnicos
+
+    hoy = obtener_fecha_hoy()
+    mes_obj = mes or hoy.month
+    anio_obj = anio or hoy.year
+    if fecha_inicio is not None and fecha_fin is not None and fecha_inicio > fecha_fin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha_inicio no puede ser mayor que fecha_fin.",
+        )
+
+    if usuario_actual.rol == RolUsuario.TECNICO.value:
+        tecnicos = [usuario_actual]
+    elif tecnico_id is not None:
+        tec = bd.query(Usuario).filter(Usuario.id == tecnico_id).first()
+        if tec is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Técnico no encontrado.")
+        tecnicos = [tec]
+    else:
+        # Consolidado de todos los técnicos (rol TECNICO o usuarios con preparaciones/servicios en el período)
+        ids_con_actividad: set[int] = set()
+        for row in bd.query(Usuario.id).filter(Usuario.rol == RolUsuario.TECNICO.value).all():
+            ids_con_actividad.add(row[0])
+        q_p = bd.query(Preparacion.tecnico_id).distinct()
+        q_c = bd.query(CasoPostventa.tecnico_id).filter(CasoPostventa.tecnico_id.isnot(None)).distinct()
+        q_v = bd.query(Venta.tecnico_id).filter(Venta.tecnico_id.isnot(None)).distinct()
+        if fecha_inicio is not None and fecha_fin is not None:
+            q_p = q_p.filter(Preparacion.fecha >= fecha_inicio, Preparacion.fecha <= fecha_fin)
+            q_c = q_c.filter(CasoPostventa.fecha_ingreso >= fecha_inicio, CasoPostventa.fecha_ingreso <= fecha_fin)
+            q_v = q_v.filter(Venta.fecha >= fecha_inicio, Venta.fecha <= fecha_fin)
+        else:
+            q_p = q_p.filter(extract("month", Preparacion.fecha) == mes_obj, extract("year", Preparacion.fecha) == anio_obj)
+            q_c = q_c.filter(extract("month", CasoPostventa.fecha_ingreso) == mes_obj, extract("year", CasoPostventa.fecha_ingreso) == anio_obj)
+            q_v = q_v.filter(extract("month", Venta.fecha) == mes_obj, extract("year", Venta.fecha) == anio_obj)
+        for q_src in (q_p, q_c, q_v):
+            for (tid,) in q_src.all():
+                if tid is not None:
+                    ids_con_actividad.add(tid)
+        if not ids_con_actividad:
+            tecnicos = []
+        else:
+            tecnicos = (
+                bd.query(Usuario)
+                .filter(Usuario.id.in_(ids_con_actividad))
+                .order_by(Usuario.nombre.asc())
+                .all()
+            )
+
+    resumenes = [
+        _construir_resumen_tecnico(bd, t, mes_obj, anio_obj, fecha_inicio=fecha_inicio, fecha_fin=fecha_fin)
+        for t in tecnicos
+    ]
+    # Si es consolidado, mantener técnicos con actividad o rol TECNICO
+    if len(resumenes) > 1:
+        resumenes.sort(key=lambda r: (-r["total_mes_usd"], r["tecnico_nombre"]))
+
+    if fecha_inicio is not None and fecha_fin is not None:
+        titulo_periodo = f"Período: {fecha_inicio.isoformat()} al {fecha_fin.isoformat()}"
+        sufijo = f"{fecha_inicio.isoformat()}_a_{fecha_fin.isoformat()}"
+    else:
+        titulo_periodo = f"Período: {str(mes_obj).zfill(2)}/{anio_obj}"
+        sufijo = f"{anio_obj}_{str(mes_obj).zfill(2)}"
+
+    contenido = generar_excel_comisiones_tecnicos(resumenes, titulo_periodo)
+    nombre = f"Reporte_Comisiones_Tecnicos_{sufijo}.xlsx"
+    return Response(
+        content=contenido,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )

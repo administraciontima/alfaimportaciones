@@ -1381,6 +1381,42 @@ def obtener_reporte_comisiones_avanzado(
     }
 
 
+@enrutador_comisiones.get("/reporte/excel")
+def descargar_reporte_comisiones_excel(
+    fecha_inicio: date | None = Query(default=None),
+    fecha_fin: date | None = Query(default=None),
+    personal_id: int | None = Query(default=None),
+    rol: str | None = Query(default=None),
+    origen: str | None = Query(default=None),
+    estado_comision: str | None = Query(default="TODOS"),
+    sucursal_id: int | None = Query(default=None),
+    _usuario: Usuario = Depends(requerir_roles(*ROLES_ADMINISTRATIVOS)),
+    bd: Session = Depends(obtener_bd),
+) -> Response:
+    from app.servicios.excel_reportes import generar_excel_comisiones
+
+    datos = obtener_reporte_comisiones_avanzado(
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        personal_id=personal_id,
+        rol=rol,
+        origen=origen,
+        estado_comision=estado_comision,
+        sucursal_id=sucursal_id,
+        _usuario=_usuario,
+        bd=bd,
+    )
+    contenido = generar_excel_comisiones(datos)
+    f_ini = datos["fecha_inicio"]
+    f_fin = datos["fecha_fin"]
+    nombre = f"Reporte_Comisiones_{f_ini}_a_{f_fin}.xlsx"
+    return Response(
+        content=contenido,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )
+
+
 def _calcular_comision_venta_individual(venta: Venta, usuario: Usuario) -> tuple[Decimal, str, int, Decimal, str]:
     """Devuelve (base_promo_usd, origen, porcentaje, comision_usd, descripcion_producto)."""
     if not venta.detalles:

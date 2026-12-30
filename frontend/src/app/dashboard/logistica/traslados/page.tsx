@@ -48,6 +48,12 @@ export default function PaginaTraslados() {
   const [pestana, setPestana] = useState<"enviados" | "por_recibir">("enviados");
   const [traslados, setTraslados] = useState<TrasladoResumen[]>([]);
   const [busqueda, setBusqueda] = useState("");
+  const [filtroOrigenId, setFiltroOrigenId] = useState("");
+  const [filtroDestinoId, setFiltroDestinoId] = useState("");
+  const [filtroEstado, setFiltroEstado] = useState("");
+  const [filtroFechaInicio, setFiltroFechaInicio] = useState("");
+  const [filtroFechaFin, setFiltroFechaFin] = useState("");
+  const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
   const [ultimoTrasladoWa, setUltimoTrasladoWa] = useState<string | null>(null);
   const [ultimoTrasladoId, setUltimoTrasladoId] = useState<number | null>(null);
@@ -286,6 +292,57 @@ export default function PaginaTraslados() {
     await abrirPdfTrasladoPorId(t.id, t.numero_traslado);
   };
 
+  const descargarExcelTraslado = async (id: number, numeroTraslado?: string | null) => {
+    setDescargandoExcel(true);
+    setError(null);
+    try {
+      await descargarPdfApi(
+        `/api/logistica/traslados/${id}/excel`,
+        `Despacho_${numeroTraslado || id}.xlsx`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo descargar el Excel de este despacho."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
+  };
+
+  const descargarReporteDespachosExcel = async () => {
+    setDescargandoExcel(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (filtroEstado) params.set("estado", filtroEstado);
+      if (filtroOrigenId) params.set("origen_id", filtroOrigenId);
+      if (filtroDestinoId) {
+        params.set("destino_id", filtroDestinoId);
+      } else if (pestana === "por_recibir" && miSucursalId !== null) {
+        params.set("destino_id", String(miSucursalId));
+        if (!filtroEstado) params.set("estado", "EN_TRANSITO");
+      }
+      if (filtroFechaInicio) params.set("fecha_inicio", filtroFechaInicio);
+      if (filtroFechaFin) params.set("fecha_fin", filtroFechaFin);
+      if (busqueda.trim()) params.set("busqueda", busqueda.trim());
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      await descargarPdfApi(
+        `/api/logistica/traslados/excel${qs}`,
+        `Reporte_Despachos_Tiendas_${new Date().toISOString().slice(0, 10)}.xlsx`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo descargar el reporte de despachos en Excel."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
+  };
+
   const abrirModalRecepcion = (t: TrasladoResumen) => {
     const inicial: Record<
       number,
@@ -382,8 +439,13 @@ export default function PaginaTraslados() {
 
   const trasladosVisibles = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    if (!q) return trasladosBase;
     return trasladosBase.filter((t) => {
+      if (filtroOrigenId && String(t.origen_id) !== filtroOrigenId) return false;
+      if (filtroDestinoId && String(t.destino_id) !== filtroDestinoId) return false;
+      if (filtroEstado && t.estado !== filtroEstado) return false;
+      if (filtroFechaInicio && t.fecha_envio && t.fecha_envio.slice(0, 10) < filtroFechaInicio) return false;
+      if (filtroFechaFin && t.fecha_envio && t.fecha_envio.slice(0, 10) > filtroFechaFin) return false;
+      if (!q) return true;
       const items = t.detalles
         .map((d) => `${d.serial || ""} ${d.modelo || ""} ${d.sku || ""}`)
         .join(" ");
@@ -401,7 +463,15 @@ export default function PaginaTraslados() {
         .toLowerCase()
         .includes(q);
     });
-  }, [trasladosBase, busqueda]);
+  }, [
+    trasladosBase,
+    busqueda,
+    filtroOrigenId,
+    filtroDestinoId,
+    filtroEstado,
+    filtroFechaInicio,
+    filtroFechaFin,
+  ]);
 
   const copiarTrasladoWa = async (t: TrasladoResumen) => {
     await copiarTextoPortapapeles(formatearWhatsAppTraslado(t));
@@ -426,34 +496,45 @@ export default function PaginaTraslados() {
           </p>
         </div>
 
-        {puedeEnviar && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void descargarPlantillaLogistica("TRASLADO")}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-[#003566]" />
-              Descargar Plantilla (.xlsx)
-            </button>
-            <button
-              type="button"
-              onClick={() => setModalMasivo(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#003566]/30 bg-sky-50 hover:bg-sky-100 text-[#003566] text-xs font-bold cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              Carga Masiva
-            </button>
-            <button
-              type="button"
-              onClick={() => setModalCrear(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Nuevo traslado
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={descargandoExcel}
+            onClick={() => void descargarReporteDespachosExcel()}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Exportar Reporte Excel
+          </button>
+          {puedeEnviar && (
+            <>
+              <button
+                type="button"
+                onClick={() => void descargarPlantillaLogistica("TRASLADO")}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#003566]" />
+                Descargar Plantilla (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalMasivo(true)}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-[#003566]/30 bg-sky-50 hover:bg-sky-100 text-[#003566] text-xs font-bold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Carga Masiva
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalCrear(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#003566] hover:bg-[#001D3D] text-white text-sm font-bold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Nuevo traslado
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Dos pestañas claras */}
@@ -497,19 +578,34 @@ export default function PaginaTraslados() {
           {(ultimoTrasladoId || ultimoTrasladoWa) && (
             <div className="flex flex-wrap items-center gap-2">
               {ultimoTrasladoId && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void abrirPdfTrasladoPorId(
-                      ultimoTrasladoId,
-                      ultimoTrasladoNumero
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#003566] hover:bg-[#001D3D] text-white text-xs font-bold cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Nota de Despacho PDF
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void abrirPdfTrasladoPorId(
+                        ultimoTrasladoId,
+                        ultimoTrasladoNumero
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#003566] hover:bg-[#001D3D] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Nota de Despacho PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void descargarExcelTraslado(
+                        ultimoTrasladoId,
+                        ultimoTrasladoNumero
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Despacho Excel
+                  </button>
+                </>
               )}
               {ultimoTrasladoWa && (
                 <button
@@ -529,7 +625,7 @@ export default function PaginaTraslados() {
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-slate-200 p-4">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
         <BuscadorTabla
           valor={busqueda}
           alCambiar={setBusqueda}
@@ -537,6 +633,56 @@ export default function PaginaTraslados() {
           totalRegistros={trasladosBase.length}
           totalFiltrados={trasladosVisibles.length}
         />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
+          <select
+            value={filtroOrigenId}
+            onChange={(e) => setFiltroOrigenId(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-700"
+          >
+            <option value="">Origen: Todos</option>
+            {sucursales.map((s) => (
+              <option key={s.id} value={String(s.id)}>
+                Origen: {s.nombre}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filtroDestinoId}
+            onChange={(e) => setFiltroDestinoId(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-700"
+          >
+            <option value="">Destino: Todas las tiendas</option>
+            {sucursales.map((s) => (
+              <option key={s.id} value={String(s.id)}>
+                Destino: {s.nombre}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filtroEstado}
+            onChange={(e) => setFiltroEstado(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-700"
+          >
+            <option value="">Estado: Todos</option>
+            <option value="EN_TRANSITO">En Tránsito</option>
+            <option value="RECIBIDO">Recibido</option>
+            <option value="ANULADO">Anulado</option>
+          </select>
+          <input
+            type="date"
+            value={filtroFechaInicio}
+            onChange={(e) => setFiltroFechaInicio(e.target.value)}
+            title="Fecha desde"
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-700"
+          />
+          <input
+            type="date"
+            value={filtroFechaFin}
+            onChange={(e) => setFiltroFechaFin(e.target.value)}
+            title="Fecha hasta"
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-700"
+          />
+        </div>
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -629,6 +775,14 @@ export default function PaginaTraslados() {
                       >
                         <Printer className="w-3.5 h-3.5" />
                         Nota de Despacho PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void descargarExcelTraslado(t.id, t.numero_traslado)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Excel
                       </button>
                       <button
                         type="button"

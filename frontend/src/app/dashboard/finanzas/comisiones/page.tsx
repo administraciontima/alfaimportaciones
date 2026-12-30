@@ -14,6 +14,7 @@ import {
   Copy,
   Eye,
   FileDown,
+  FileSpreadsheet,
   Globe,
   History,
   Lock,
@@ -108,6 +109,7 @@ export default function PaginaComisionesYCierre() {
   const [anulando, setAnulando] = useState(false);
 
   const [cargando, setCargando] = useState(true);
+  const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
   const [modalCierre, setModalCierre] = useState(false);
@@ -317,6 +319,53 @@ export default function PaginaComisionesYCierre() {
     }
   };
 
+  const descargarExcelComisiones = async () => {
+    setDescargandoExcel(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (fechaInicio) params.set("fecha_inicio", fechaInicio);
+      if (fechaFin) params.set("fecha_fin", fechaFin);
+      if (personalId) params.set("personal_id", personalId);
+      if (origenFiltro) params.set("origen", origenFiltro);
+      params.set("estado_comision", estadoComisionFiltro);
+      await descargarPdfApi(
+        `/api/comisiones/reporte/excel?${params.toString()}`,
+        `Reporte_Comisiones_${fechaInicio || "inicio"}_a_${fechaFin || "hoy"}.xlsx`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo descargar el reporte de comisiones en Excel."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
+  };
+
+  const descargarExcelTecnicos = async () => {
+    setDescargandoExcel(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (fechaInicio) params.set("fecha_inicio", fechaInicio);
+      if (fechaFin) params.set("fecha_fin", fechaFin);
+      await descargarPdfApi(
+        `/api/taller/resumen-tecnico/excel?${params.toString()}`,
+        `Reporte_Comisiones_Tecnicos_${fechaInicio || "inicio"}_a_${fechaFin || "hoy"}.xlsx`
+      );
+    } catch (err) {
+      setError(
+        err instanceof ErrorApi
+          ? err.message
+          : "No se pudo descargar el reporte de técnicos en Excel."
+      );
+    } finally {
+      setDescargandoExcel(false);
+    }
+  };
+
   const confirmarCierreMes = async () => {
     setError(null);
     setExito(null);
@@ -358,7 +407,7 @@ export default function PaginaComisionesYCierre() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
             <button
               type="button"
@@ -385,6 +434,28 @@ export default function PaginaComisionesYCierre() {
               Historial de Liquidaciones
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={descargandoExcel}
+            onClick={() => void descargarExcelComisiones()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Excel Comisiones
+          </button>
+
+          {!esAsesora && (
+            <button
+              type="button"
+              disabled={descargandoExcel}
+              onClick={() => void descargarExcelTecnicos()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-600 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-800 text-xs font-bold cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Excel Técnicos (Prep. y Serv.)
+            </button>
+          )}
 
           {esDireccion && (
             <button
