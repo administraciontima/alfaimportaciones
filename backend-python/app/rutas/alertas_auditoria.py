@@ -97,12 +97,14 @@ def _filtrar_alertas_query(
             q = q.filter(AlertaAuditoria.leida.is_(False))
         elif est == "REVISADAS":
             q = q.filter(AlertaAuditoria.leida.is_(True))
-    if fecha_desde:
-        dt_ini = datetime.combine(fecha_desde, time.min, tzinfo=timezone.utc)
-        q = q.filter(AlertaAuditoria.created_at >= dt_ini)
-    if fecha_hasta:
-        dt_fin = datetime.combine(fecha_hasta, time.max, tzinfo=timezone.utc)
-        q = q.filter(AlertaAuditoria.created_at <= dt_fin)
+    if fecha_desde or fecha_hasta:
+        from app.utils.timezone import rango_dia_caracas
+
+        dt_ini, dt_fin = rango_dia_caracas(fecha_desde, fecha_hasta)
+        if dt_ini is not None:
+            q = q.filter(AlertaAuditoria.created_at >= dt_ini)
+        if dt_fin is not None:
+            q = q.filter(AlertaAuditoria.created_at <= dt_fin)
     return q
 
 
@@ -181,9 +183,11 @@ def marcar_alerta_revisada(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alerta de auditoría no encontrada.")
 
     if not alerta.leida:
+        from app.utils.timezone import now_caracas
+
         alerta.leida = True
         alerta.revisada_por_id = usuario_actual.id
-        alerta.revisada_en = datetime.now(timezone.utc)
+        alerta.revisada_en = now_caracas()
         bd.commit()
         bd.refresh(alerta)
 
@@ -245,10 +249,12 @@ def exportar_alertas_auditoria_excel(
         cel.font = white_font
         cel.alignment = Alignment(horizontal="center")
 
+    from app.utils.timezone import format_datetime_caracas
+
     for r_idx, a in enumerate(filas, start=5):
         vals = [
             a.id,
-            a.created_at.strftime("%Y-%m-%d %H:%M:%S") if a.created_at else "",
+            format_datetime_caracas(a.created_at),
             a.tipo_alerta,
             a.severidad,
             "REVISADA" if a.leida else "PENDIENTE",

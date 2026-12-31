@@ -694,7 +694,13 @@ def generar_pdf_liquidacion_comision(liq: Any, detalles_ventas: list[dict[str, A
     pdf = canvas.Canvas(buffer, pagesize=letter)
     ancho, alto = letter
 
-    fecha_emision = liq.created_at.strftime("%Y-%m-%d") if getattr(liq, "created_at", None) else date.today().isoformat()
+    from app.utils.timezone import format_datetime_caracas, today_caracas
+
+    fecha_emision = (
+        format_datetime_caracas(liq.created_at)
+        if getattr(liq, "created_at", None)
+        else today_caracas().strftime("%d/%m/%Y")
+    )
     estado_lbl = f"Estado: {liq.estado}"
     y = _dibujar_encabezado_corporativo(
         pdf,

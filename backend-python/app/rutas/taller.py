@@ -381,7 +381,9 @@ def actualizar_estado_repuesto(
 
     repuesto.estado = datos.estado
     if datos.estado == EstadoRepuestoSolicitado.RECIBIDO.value:
-        repuesto.fecha_recepcion = datetime.now(timezone.utc)
+        from app.utils.timezone import now_caracas
+
+        repuesto.fecha_recepcion = now_caracas()
         repuesto.notificado_tecnico = True
 
     bd.commit()
@@ -656,7 +658,9 @@ def aprobar_presupuesto_caso(
 
     presupuesto = caso.presupuestos[0]
     presupuesto.aprobado_cliente = datos.aprobado
-    presupuesto.fecha_respuesta = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    presupuesto.fecha_respuesta = now_caracas()
     presupuesto.nota_cliente = datos.nota_cliente.strip()
 
     caso.estado = (
@@ -760,7 +764,9 @@ def actualizar_caso(
                         usuario_id=usuario_actual.id,
                     )
                 )
-        caso.fecha_cierre = datetime.now(timezone.utc)
+        from app.utils.timezone import now_caracas
+
+        caso.fecha_cierre = now_caracas()
 
     for rep in datos.repuestos_faltantes:
         bd.add(

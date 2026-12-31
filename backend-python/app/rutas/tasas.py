@@ -32,7 +32,9 @@ enrutador = APIRouter(prefix="/api/tasas", tags=["Tasas Diarias"])
 
 def obtener_fecha_hoy() -> date:
     """Obtiene la fecha actual en la zona horaria de Venezuela (America/Caracas)."""
-    return datetime.now(ZoneInfo(configuracion.ZONA_HORARIA)).date()
+    from app.utils.timezone import today_caracas
+
+    return today_caracas()
 
 
 def obtener_tasa_vigente_bd(

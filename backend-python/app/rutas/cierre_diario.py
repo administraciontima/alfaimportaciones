@@ -41,6 +41,7 @@ from app.modelos_taller import (
     OrdenRecepcionTecnica,
 )
 from app.rutas.tasas import obtener_fecha_hoy
+from app.utils.timezone import now_caracas
 from app.rutas.ventas import redondear_usd
 from app.seguridad import es_administrador, es_director_solo_lectura, requerir_roles
 from app.servicios.cierre_diario_servicio import (
@@ -1361,7 +1362,7 @@ def recibir_caja_cierre_en_administracion(
     recepcion_info = {
         "recibido": True,
         "recibido_por": usuario_actual.nombre,
-        "recibido_en": datetime.now(timezone.utc).isoformat(),
+        "recibido_en": now_caracas().isoformat(),
         "fecha_recepcion": hoy.isoformat(),
         "monto_usd": float(monto),
         "origen": inst_origen.nombre if inst_origen else "",

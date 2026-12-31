@@ -966,7 +966,9 @@ def recibir_compra_en_transito(
     ejecutar_semilla_contabilidad(bd)
     bodega = obtener_bodega(bd)
     hoy = obtener_fecha_hoy()
-    ahora = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    ahora = now_caracas()
 
     estado_destino = (
         EstadoEquipo.LISTO.value if compra.llega_preparada else EstadoEquipo.POR_PREPARAR.value
@@ -1618,12 +1620,14 @@ def descargar_reporte_traslados_excel(
         consulta = consulta.filter(Traslado.origen_id == origen_id)
     if destino_id is not None:
         consulta = consulta.filter(Traslado.destino_id == destino_id)
-    if fecha_inicio is not None:
-        dt_ini = datetime.combine(fecha_inicio, datetime.min.time(), tzinfo=timezone.utc)
-        consulta = consulta.filter(Traslado.fecha_envio >= dt_ini)
-    if fecha_fin is not None:
-        dt_fin = datetime.combine(fecha_fin, datetime.max.time(), tzinfo=timezone.utc)
-        consulta = consulta.filter(Traslado.fecha_envio <= dt_fin)
+    if fecha_inicio is not None or fecha_fin is not None:
+        from app.utils.timezone import rango_dia_caracas
+
+        dt_ini, dt_fin = rango_dia_caracas(fecha_inicio, fecha_fin)
+        if dt_ini is not None:
+            consulta = consulta.filter(Traslado.fecha_envio >= dt_ini)
+        if dt_fin is not None:
+            consulta = consulta.filter(Traslado.fecha_envio <= dt_fin)
 
     filas = [_serializar_traslado(t) for t in consulta.order_by(Traslado.id.desc()).all()]
     if busqueda and busqueda.strip():
@@ -1852,7 +1856,9 @@ def confirmar_traslado(
             detail=f"Solo se pueden confirmar traslados EN_TRANSITO (estado actual: {traslado.estado}).",
         )
 
-    ahora = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    ahora = now_caracas()
     traslado.estado = EstadoTraslado.RECIBIDO.value
     traslado.recibido_por_id = usuario_actual.id
     traslado.fecha_recepcion = ahora
@@ -2509,7 +2515,9 @@ def revisar_ajuste_inventario(
 
     ajuste.estado = datos.decision
     ajuste.revisado_por_id = usuario_actual.id
-    ajuste.fecha_revision = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    ajuste.fecha_revision = now_caracas()
     ajuste.comentario_revision = datos.comentario.strip()
 
     if datos.decision == EstadoAjusteInventario.APROBADO.value:

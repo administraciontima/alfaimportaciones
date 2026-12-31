@@ -87,7 +87,11 @@ def _fmt_fecha_corta(valor: Any) -> str:
     if not valor:
         return ""
     s = str(valor)
-    return s[:16].replace("T", " ") if "T" in s else s[:10]
+    if "T" in s or ":" in s:
+        from app.utils.timezone import format_datetime_caracas
+
+        return format_datetime_caracas(s)
+    return s[:10]
 
 
 def generar_excel_comisiones(datos: dict[str, Any]) -> bytes:

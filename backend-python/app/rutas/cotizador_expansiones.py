@@ -4,6 +4,8 @@ from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
 
+from app.utils.timezone import now_caracas
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -710,7 +712,7 @@ def crear_precio_expansion_admin(
         activo=datos.activo,
         orden_visual=datos.orden_visual,
         updated_by=usuario_actual.id,
-        updated_at=datetime.utcnow(),
+        updated_at=now_caracas(),
     )
     bd.add(nuevo)
     bd.commit()
@@ -749,7 +751,7 @@ def _aplicar_actualizacion_expansion(
     if datos.orden_visual is not None:
         item.orden_visual = datos.orden_visual
     item.updated_by = usuario_actual.id
-    item.updated_at = datetime.utcnow()
+    item.updated_at = now_caracas()
 
     bd.commit()
     bd.refresh(item)

@@ -459,7 +459,9 @@ def generar_pdf_etiqueta_envio_prenota(pn: Any, bultos: int | None = None) -> by
         if getattr(pn, "sucursal_destino", None)
         else ""
     )
-    fecha_str = pn.created_at.strftime("%d/%m/%Y") if getattr(pn, "created_at", None) else ""
+    from app.utils.timezone import format_date_caracas
+
+    fecha_str = format_date_caracas(pn.created_at) if getattr(pn, "created_at", None) else ""
     d: dict[str, Any] = {}
     raw = getattr(pn, "datos_entrega_json", "") or ""
     if isinstance(raw, dict):

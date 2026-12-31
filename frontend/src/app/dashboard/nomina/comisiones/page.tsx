@@ -13,6 +13,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { getQuincenaCaracas, getTodayCaracas } from "@/lib/timezone";
 import { usarSesion } from "@/contexto/SesionContexto";
 import {
   descargarPdfApi,
@@ -113,29 +114,10 @@ interface InstrumentoSimple {
   activo_tesoreria?: boolean;
 }
 
-function isoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 function obtenerRangoQuincena(
   modo: "q1" | "q2" | "anterior"
 ): { desde: string; hasta: string } {
-  const hoy = new Date();
-  const y = hoy.getFullYear();
-  const m = hoy.getMonth();
-  if (modo === "q1") {
-    return { desde: isoDate(new Date(y, m, 1)), hasta: isoDate(new Date(y, m, 15)) };
-  }
-  if (modo === "q2") {
-    return { desde: isoDate(new Date(y, m, 16)), hasta: isoDate(new Date(y, m + 1, 0)) };
-  }
-  if (hoy.getDate() <= 15) {
-    return { desde: isoDate(new Date(y, m - 1, 16)), hasta: isoDate(new Date(y, m, 0)) };
-  }
-  return { desde: isoDate(new Date(y, m, 1)), hasta: isoDate(new Date(y, m, 15)) };
+  return getQuincenaCaracas(modo);
 }
 
 export default function PaginaComisionesQuincenalesUnificadas() {
@@ -146,8 +128,8 @@ export default function PaginaComisionesQuincenalesUnificadas() {
         ["DIRECTOR", "ADMIN"].includes(String(usuario.rol)))
   );
 
-  const hoy = useMemo(() => new Date(), []);
-  const modoIni: "q1" | "q2" = hoy.getDate() <= 15 ? "q1" : "q2";
+  const hoyDia = Number(getTodayCaracas().split("-")[2]);
+  const modoIni: "q1" | "q2" = hoyDia <= 15 ? "q1" : "q2";
   const rangoIni = useMemo(() => obtenerRangoQuincena(modoIni), [modoIni]);
 
   const [tab, setTab] = useState<"ASESORES" | "TECNICOS">("ASESORES");
@@ -177,7 +159,7 @@ export default function PaginaComisionesQuincenalesUnificadas() {
   const [modalPago, setModalPago] = useState(false);
   const [empObjetivo, setEmpObjetivo] = useState<{ id: number; nombre: string; monto: number } | null>(null);
   const [cajaOrigenId, setCajaOrigenId] = useState("");
-  const [fechaPago, setFechaPago] = useState(isoDate(new Date()));
+  const [fechaPago, setFechaPago] = useState(getTodayCaracas());
   const [referencia, setReferencia] = useState("");
   const [observaciones, setObservaciones] = useState("");
   const [pagando, setPagando] = useState(false);
@@ -327,7 +309,7 @@ export default function PaginaComisionesQuincenalesUnificadas() {
     setEmpObjetivo(emp);
     setReferencia("");
     setObservaciones("");
-    setFechaPago(isoDate(new Date()));
+    setFechaPago(getTodayCaracas());
     setModalPago(true);
   };
 

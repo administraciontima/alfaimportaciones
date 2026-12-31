@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import ModulePanelLayout from "@/components/ModulePanelLayout";
 import TarjetaRespaldoBD from "@/components/TarjetaRespaldoBD";
+import { formatDateTimeCaracas } from "@/lib/timezone";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { tienePermisoModulo } from "@/lib/permisos";
 import { usarAutoRefresco } from "@/lib/autoSync";
@@ -319,7 +320,7 @@ export default function PaginaAuditoria() {
                     {logsFiltrados.slice(0, 100).map((a) => (
                       <tr key={a.id} className="hover:bg-slate-50">
                         <td className="px-4 py-2.5 font-mono text-[11px]">
-                          {a.fecha_hora ? new Date(a.fecha_hora).toLocaleString("es-VE") : "—"}
+                          {a.fecha_hora ? formatDateTimeCaracas(a.fecha_hora) : "—"}
                         </td>
                         <td className="px-4 py-2.5 font-semibold">
                           {a.usuario_nombre} <span className="text-slate-400">({a.rol})</span>

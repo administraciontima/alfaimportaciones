@@ -40,6 +40,7 @@ import type {
 } from "@/tipos/logistica";
 
 import { usarAutoRefresco } from "@/lib/autoSync";
+import { getTodayCaracas } from "@/lib/timezone";
 export default function PaginaTraslados() {
   const { usuario } = usarSesion();
   const permisos = usePermisos();
@@ -330,7 +331,7 @@ export default function PaginaTraslados() {
       const qs = params.toString() ? `?${params.toString()}` : "";
       await descargarPdfApi(
         `/api/logistica/traslados/excel${qs}`,
-        `Reporte_Despachos_Tiendas_${new Date().toISOString().slice(0, 10)}.xlsx`
+        `Reporte_Despachos_Tiendas_${getTodayCaracas()}.xlsx`
       );
     } catch (err) {
       setError(

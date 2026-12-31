@@ -29,17 +29,34 @@ if es_sqlite:
 elif configuracion.es_vercel_serverless or usa_pooler_supabase:
     # En Vercel Serverless o Supabase Transaction Pooler (6543) usar NullPool
     # y desactivar prepared statements en psycopg v3 (prepare_threshold=None).
-    connect_args_pg = {"prepare_threshold": None} if usa_pooler_supabase else {}
+    connect_args_pg = {"prepare_threshold": None} if usa_pooler_supabase else {"options": "-c timezone=America/Caracas"}
     motor = create_engine(
         configuracion.url_sqlalchemy,
         poolclass=NullPool,
         connect_args=connect_args_pg,
     )
+
+    @event.listens_for(motor, "connect")
+    def configurar_zona_horaria_pg_pooler(conexion_dbapi, _registro_conexion) -> None:
+        cursor = conexion_dbapi.cursor()
+        try:
+            cursor.execute("SET TIME ZONE 'America/Caracas'")
+        finally:
+            cursor.close()
 else:
     motor = create_engine(
         configuracion.url_sqlalchemy,
+        connect_args={"options": "-c timezone=America/Caracas"},
         pool_pre_ping=True,
     )
+
+    @event.listens_for(motor, "connect")
+    def configurar_zona_horaria_pg(conexion_dbapi, _registro_conexion) -> None:
+        cursor = conexion_dbapi.cursor()
+        try:
+            cursor.execute("SET TIME ZONE 'America/Caracas'")
+        finally:
+            cursor.close()
 
 
 SesionLocal = sessionmaker(autocommit=False, autoflush=False, bind=motor)

@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
+import { formatDateTimeCaracas, getTodayCaracas } from "@/lib/timezone";
 import { usarSesion } from "@/contexto/SesionContexto";
 import { ErrorApi, obtenerToken, solicitarApi, URL_BASE_API } from "@/servicios/api";
 
@@ -143,7 +144,7 @@ export default function PaginaAlertasAuditoria() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Alertas_Auditoria_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.download = `Alertas_Auditoria_${getTodayCaracas()}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();

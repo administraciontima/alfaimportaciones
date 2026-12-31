@@ -1114,7 +1114,9 @@ def _serializar_cotizacion(cot: Cotizacion) -> dict[str, Any]:
 
 
 def _actualizar_vencidas(bd: Session, cotizaciones: list[Cotizacion]) -> None:
-    ahora = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    ahora = now_caracas()
     cambio = False
     for c in cotizaciones:
         if c.estado != EstadoCotizacion.VIGENTE.value:

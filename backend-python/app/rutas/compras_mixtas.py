@@ -159,7 +159,9 @@ def crear_compra_mixta_unificada(
         raise HTTPException(status_code=404, detail="Almacén destino no encontrado.")
 
     fecha_op = datos.fecha or obtener_fecha_hoy()
-    ahora = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    ahora = now_caracas()
 
     # 2. Construir lista plana de líneas para prorrateo exacto al centavo
     # Cada línea: {"tipo": "EQ_SER"|"EQ_PROV"|"COMP", "cantidad": int, "costo_unit": Decimal, "ref": ...}

@@ -513,7 +513,9 @@ def _ejecutar_ingreso_inventario(
     productos_creados = 0
     costo_eq_total = Decimal("0.00")
     costo_comp_total = Decimal("0.00")
-    ahora = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    ahora = now_caracas()
     skus_recibidos_map: dict[str, int] = {}
 
     from app.modelos_logistica import HistorialCostoEquipo

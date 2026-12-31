@@ -476,7 +476,9 @@ def aprobar_y_despachar_requisicion(
 
     req.estado = EstadoRequisicionComponente.APROBADA_DESPACHADA.value
     req.responsable_almacen_id = usuario_actual.id
-    req.despachada_en = datetime.now(timezone.utc)
+    from app.utils.timezone import now_caracas
+
+    req.despachada_en = now_caracas()
 
     if total_despacho_usd > Decimal("0.00"):
         lineas_asiento: list[dict[str, Any]] = []
@@ -662,7 +664,9 @@ def devolver_items_sanos_requisicion(
         it.estado_item = EstadoRequisicionItem.DEVUELTO_SANO.value
         it.motivo_resolucion = datos.motivo.strip()
         it.devolucion_confirmada_por_id = usuario_actual.id
-        it.devolucion_confirmada_en = datetime.now(timezone.utc)
+        from app.utils.timezone import now_caracas
+
+        it.devolucion_confirmada_en = now_caracas()
         total_reverso_usd += monto_item
 
     if total_reverso_usd > Decimal("0.00"):
@@ -1010,8 +1014,9 @@ def _construir_reporte_diario_alm(
     fecha_op: date,
     tecnico_id: int | None = None,
 ) -> dict[str, Any]:
-    ini_dt = datetime.combine(fecha_op, time.min, tzinfo=timezone.utc)
-    fin_dt = datetime.combine(fecha_op, time.max, tzinfo=timezone.utc)
+    from app.utils.timezone import rango_dia_caracas
+
+    ini_dt, fin_dt = rango_dia_caracas(fecha_op, fecha_op)
     alm = obtener_almacen_guaparo(bd)
 
     # 1. Recepciones por Compras (equipos recibidos en fecha_op + piezas extraídas en HistorialCostoEquipo)

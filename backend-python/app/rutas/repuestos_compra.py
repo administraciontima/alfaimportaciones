@@ -807,7 +807,9 @@ def exportar_requisicion_compra(
 
     incluir_costos = _puede_ver_costo(usuario_actual)
     grupos, _ = _consolidar_registros(bd, list(rqc.requerimientos), incluir_costos=incluir_costos)
-    fecha_str = rqc.created_at.strftime("%Y-%m-%d %H:%M") if rqc.created_at else str(obtener_fecha_hoy())
+    from app.utils.timezone import format_datetime_caracas
+
+    fecha_str = format_datetime_caracas(rqc.created_at) if rqc.created_at else str(obtener_fecha_hoy())
 
     if formato == "excel":
         wb = Workbook()
